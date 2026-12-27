@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useFlow } from '../context/FlowContext';
 import type { Statement, VariableType } from '../types/flow';
+import { PEN_COLORS } from '../utils/turtle';
 import { M2Button, M2Dialog } from './Material2';
 
 interface MobileBlockEditorProps {
@@ -63,6 +64,17 @@ export const MobileBlockEditor: React.FC<MobileBlockEditorProps> = ({ block, ope
       </>;
       case 'call': return <>{textField('Function name', 'functionName')}{textField('Arguments', 'arguments')}</>;
       case 'comment': return textField('Comment', 'text');
+      case 'forward': return <>
+        {textField('Distance', 'expression')}
+        <label className="m2-field"><span>Pen</span><select className="m2-select" value={readField(fields, 'pen') || 'down'} onChange={(event) => update('pen', event.target.value)}><option value="down">Pen Down</option><option value="up">Pen Up</option></select></label>
+      </>;
+      case 'turn': return <>
+        {textField('Angle', 'expression')}
+        <label className="m2-field"><span>Direction</span><select className="m2-select" value={readField(fields, 'rotate') || 'right'} onChange={(event) => update('rotate', event.target.value)}><option value="right">Right</option><option value="left">Left</option></select></label>
+      </>;
+      case 'home':
+      case 'clear': return null;
+      case 'pen': return <label className="m2-field"><span>Color</span><select className="m2-select" value={readField(fields, 'color') || 'black'} onChange={(event) => update('color', event.target.value)}>{PEN_COLORS.map(({ name }) => <option key={name} value={name}>{name.charAt(0).toUpperCase() + name.slice(1)}</option>)}</select></label>;
     }
   };
 

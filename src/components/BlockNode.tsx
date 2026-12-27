@@ -122,7 +122,8 @@ export const BlockNode: React.FC<BlockNodeProps> = ({
   lang
 }) => {
   const { colorScheme } = useFlow();
-  const t = translations[lang].blocks;
+  const catalog = translations[lang];
+  const t = catalog.blocks;
   const sc = colorSchemes[colorScheme];
 
   // Ref to automatically scroll and center the executing block in the viewport (2.0.12 Requirement!)
@@ -654,6 +655,145 @@ export const BlockNode: React.FC<BlockNodeProps> = ({
             {truncateText(displayLabel, 22)}
           </text>
           {renderDeleteBtn(onDeleteClick)}
+        </g>
+      );
+    }
+
+    case 'forward': {
+      const template = statement.pen === 'up' ? catalog.shapes.move : catalog.shapes.draw;
+      const displayLabel = template.replace('{expr}', statement.expression);
+      return (
+        <g ref={nodeRef} className="group cursor-pointer" onDoubleClick={onDoubleClick}>
+          <defs>
+            <linearGradient id={`outputGrad-${colorScheme}`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor={sc.outputFill} />
+              <stop offset="100%" stopColor={sc.outputStop} />
+            </linearGradient>
+          </defs>
+          {/* Flowgorithm Forward shape: notched tail on the left, arrow point on the right. */}
+          <polygon
+            points="-86,-22 -75,0 -86,22 75,22 86,0 75,-22"
+            fill={`url(#outputGrad-${colorScheme})`}
+            stroke={getStrokeColor(sc.outputStroke)}
+            strokeWidth={isHighlighted ? "4" : isSelected ? "3" : "2"}
+            strokeDasharray={isSelected ? "5,3" : undefined}
+            className={highlightClass}
+          />
+          <text y="4" textAnchor="middle" fill={sc.textColor} className="font-sans text-[12px] font-bold select-none pointer-events-none">
+            {truncateText(displayLabel, 22)}
+          </text>
+          {renderDeleteBtn(onDeleteClick, 76, -18)}
+        </g>
+      );
+    }
+
+    case 'turn': {
+      const template = statement.rotate === 'left' ? catalog.shapes.turnLeft : catalog.shapes.turnRight;
+      const displayLabel = template.replace('{expr}', statement.expression);
+      return (
+        <g ref={nodeRef} className="group cursor-pointer" onDoubleClick={onDoubleClick}>
+          <defs>
+            <linearGradient id={`processGrad-${colorScheme}`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor={sc.processFill} />
+              <stop offset="100%" stopColor={sc.processStop} />
+            </linearGradient>
+          </defs>
+          {/* Flowgorithm Turn shape: double-headed arrow. */}
+          <polygon
+            points="-88,0 -66,-22 66,-22 88,0 66,22 -66,22"
+            fill={`url(#processGrad-${colorScheme})`}
+            stroke={getStrokeColor(sc.processStroke)}
+            strokeWidth={isHighlighted ? "4" : isSelected ? "3" : "2"}
+            strokeDasharray={isSelected ? "5,3" : undefined}
+            className={highlightClass}
+          />
+          <text y="4" textAnchor="middle" fill={sc.textColor} className="font-sans text-[12px] font-bold select-none pointer-events-none">
+            {truncateText(displayLabel, 22)}
+          </text>
+          {renderDeleteBtn(onDeleteClick, 82, -18)}
+        </g>
+      );
+    }
+
+    case 'home': {
+      return (
+        <g ref={nodeRef} className="group cursor-pointer" onDoubleClick={onDoubleClick}>
+          <defs>
+            <linearGradient id={`processGrad-${colorScheme}`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor={sc.processFill} />
+              <stop offset="100%" stopColor={sc.processStop} />
+            </linearGradient>
+          </defs>
+          {/* Flowgorithm Home shape: house outline with a low roof peak. */}
+          <polygon
+            points="0,-25 -75,-18 -75,22 75,22 75,-18"
+            fill={`url(#processGrad-${colorScheme})`}
+            stroke={getStrokeColor(sc.processStroke)}
+            strokeWidth={isHighlighted ? "4" : isSelected ? "3" : "2"}
+            strokeDasharray={isSelected ? "5,3" : undefined}
+            className={highlightClass}
+          />
+          <text y="5" textAnchor="middle" fill={sc.textColor} className="font-sans text-[12px] font-bold select-none pointer-events-none">
+            {truncateText(catalog.shapes.home, 20)}
+          </text>
+          {renderDeleteBtn(onDeleteClick, 74, 15)}
+        </g>
+      );
+    }
+
+    case 'clear': {
+      return (
+        <g ref={nodeRef} className="group cursor-pointer" onDoubleClick={onDoubleClick}>
+          <defs>
+            <linearGradient id={`outputGrad-${colorScheme}`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor={sc.outputFill} />
+              <stop offset="100%" stopColor={sc.outputStop} />
+            </linearGradient>
+          </defs>
+          {/* Flowgorithm Clear shape: eraser with a slanted tip on the right. */}
+          <polygon
+            points="-80,-22 65,-22 87,-11 87,11 65,22 -80,22"
+            fill={`url(#outputGrad-${colorScheme})`}
+            stroke={getStrokeColor(sc.outputStroke)}
+            strokeWidth={isHighlighted ? "4" : isSelected ? "3" : "2"}
+            strokeDasharray={isSelected ? "5,3" : undefined}
+            className={highlightClass}
+          />
+          <line x1="65" y1="-22" x2="65" y2="22" stroke={sc.outputStroke} strokeWidth="1.5" strokeOpacity="0.55" className="pointer-events-none" />
+          <text x="-6" y="4" textAnchor="middle" fill={sc.textColor} className="font-sans text-[12px] font-bold select-none pointer-events-none">
+            {truncateText(catalog.shapes.clear, 20)}
+          </text>
+          {renderDeleteBtn(onDeleteClick, 78, -18)}
+        </g>
+      );
+    }
+
+    case 'pen': {
+      const colorName = catalog.colors[statement.color] ?? catalog.colors.black;
+      const displayLabel = catalog.shapes.pen.replace('{color}', colorName);
+      return (
+        <g ref={nodeRef} className="group cursor-pointer" onDoubleClick={onDoubleClick}>
+          <defs>
+            <linearGradient id={`processGrad-${colorScheme}`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor={sc.processFill} />
+              <stop offset="100%" stopColor={sc.processStop} />
+            </linearGradient>
+          </defs>
+          {/* Flowgorithm Pen shape: crayon/body with a pointed right tip. */}
+          <polygon
+            points="-82,-22 -82,22 66,22 88,0 66,-22"
+            fill={`url(#processGrad-${colorScheme})`}
+            stroke={getStrokeColor(sc.processStroke)}
+            strokeWidth={isHighlighted ? "4" : isSelected ? "3" : "2"}
+            strokeDasharray={isSelected ? "5,3" : undefined}
+            className={highlightClass}
+          />
+          <line x1="66" y1="-22" x2="66" y2="22" stroke={sc.processStroke} strokeWidth="1.5" strokeOpacity="0.55" className="pointer-events-none" />
+          <line x1="-76" y1="-22" x2="-76" y2="22" stroke={sc.processStroke} strokeWidth="1.5" strokeOpacity="0.55" className="pointer-events-none" />
+          <text x="-5" y="4" textAnchor="middle" fill={sc.textColor} className="font-sans text-[12px] font-bold select-none pointer-events-none">
+            {truncateText(displayLabel, 20)}
+          </text>
+          {renderDeleteBtn(onDeleteClick, 80, -18)}
         </g>
       );
     }

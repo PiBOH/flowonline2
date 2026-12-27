@@ -1,4 +1,5 @@
 import { Statement, VariableType } from '../types/flow';
+import { normalizePenColor } from './turtle';
 
 // Generate a random ID for nodes
 export function generateId(): string {
@@ -223,6 +224,42 @@ export class FprgParser {
           comment
         };
       }
+      case 'forward': {
+        const expr = el.getAttribute('expression') || '';
+        const penAttr = (el.getAttribute('pen') || 'down').toLowerCase();
+        return {
+          id,
+          type: 'forward',
+          expression: this.normalizeToChar(expr),
+          pen: penAttr === 'up' ? 'up' : 'down',
+          comment
+        };
+      }
+      case 'turn': {
+        const expr = el.getAttribute('expression') || '';
+        const rotateAttr = (el.getAttribute('rotate') || 'right').toLowerCase();
+        return {
+          id,
+          type: 'turn',
+          expression: this.normalizeToChar(expr),
+          rotate: rotateAttr === 'left' ? 'left' : 'right',
+          comment
+        };
+      }
+      case 'home': {
+        return { id, type: 'home', comment };
+      }
+      case 'clear': {
+        return { id, type: 'clear', comment };
+      }
+      case 'pen': {
+        return {
+          id,
+          type: 'pen',
+          color: normalizePenColor(el.getAttribute('color')),
+          comment
+        };
+      }
       default:
         return null;
     }
@@ -308,6 +345,21 @@ export class FprgParser {
         }
         case 'comment':
           result += `${indent}<comment text="${this.escapeXml(stmt.text)}"/>\n`;
+          break;
+        case 'forward':
+          result += `${indent}<forward expression="${this.escapeXml(this.denormalizeToChar(stmt.expression))}" pen="${stmt.pen === 'up' ? 'up' : 'down'}"${commentAttr}/>\n`;
+          break;
+        case 'turn':
+          result += `${indent}<turn expression="${this.escapeXml(this.denormalizeToChar(stmt.expression))}" rotate="${stmt.rotate === 'left' ? 'left' : 'right'}"${commentAttr}/>\n`;
+          break;
+        case 'home':
+          result += `${indent}<home${commentAttr}/>\n`;
+          break;
+        case 'clear':
+          result += `${indent}<clear${commentAttr}/>\n`;
+          break;
+        case 'pen':
+          result += `${indent}<pen color="${normalizePenColor(stmt.color)}"${commentAttr}/>\n`;
           break;
       }
     }

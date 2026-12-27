@@ -22,7 +22,7 @@
 
 ## ⚠️ Mandatory for contributors and AI agents
 
-Every contributor — human or AI — **must** read and follow [**AGENTS.md**](https://github.com/PiBOH/flowonline2/blob/main/AGENTS.md) before creating, editing or deleting any file, and **must** update it (together with `CHANGELOG.md` and `version.txt`) on every release. `AGENTS.md` is the authoritative instruction file of this repository: if any other document contradicts it, `AGENTS.md` wins. Commits carry no `Co-authored-by:` trailer and no "generated with" footer.
+Every contributor — human or AI — **must** read and follow [**AGENTS.md**](https://github.com/PiBOH/flowonline2/blob/main/AGENTS.md) before creating, editing or deleting any file, and **must** update it (together with `CHANGELOG.dev.md`, `CHANGELOG.md` and `version.txt`) on every release. `AGENTS.md` is the authoritative instruction file of this repository: if any other document contradicts it, `AGENTS.md` wins. Commits carry no `Co-authored-by:` trailer and no "generated with" footer.
 
 ---
 

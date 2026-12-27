@@ -5,6 +5,7 @@ import { FlowchartCanvas } from './components/FlowchartCanvas';
 import { Console } from './components/Console';
 import { Sidebar } from './components/Sidebar';
 import { Modals } from './components/Modals';
+import { TurtleWindow } from './components/TurtleWindow';
 import { useViewport } from './mobile/useViewport';
 
 const MainLayout: React.FC = () => {
@@ -109,6 +110,7 @@ const MainLayout: React.FC = () => {
         )}
       </div>
       <Modals />
+      <TurtleWindow />
     </div>
   );
 };

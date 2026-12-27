@@ -1,4 +1,4 @@
-import { Statement, VariableType } from '../types/flow';
+import { PenColor, Statement, VariableType } from '../types/flow';
 
 /**
  * Data driven source-code generators.
@@ -12,9 +12,22 @@ import { Statement, VariableType } from '../types/flow';
  *   @name @type @expr @cond @init @size @start @end @step @args @text @declarations
  */
 
+export interface TurtleSpec {
+  /** Full warning line emitted when the program uses any Turtle block. */
+  warning?: string;
+  turnLeft: string;
+  turnRight: string;
+  move: string;
+  draw: string;
+  home: string;
+  clear: string;
+  pen: string;
+}
+
 export interface LangProfile {
   id: string;
   label: string;
+  turtle?: TurtleSpec;
 
   indent: string; // one nesting level
   bodyIndent: string; // extra indent applied to the whole program body
@@ -449,11 +462,98 @@ const genList = (
       case 'comment':
         emit(p.comment, { text: stmt.text });
         break;
+
+      case 'forward':
+      case 'turn':
+      case 'home':
+      case 'clear':
+      case 'pen':
+        emitTurtleStatement(stmt, p, emit);
+        break;
     }
   }
 
   return out.join('\n');
+}
+
+const colorLabel = (color: string): string => color.charAt(0).toUpperCase() + color.slice(1);
+
+const QB_PEN: Record<PenColor, string> = {
+  black: 'DRAW "C0"    \'Black',
+  gray: 'DRAW "C7"    \'Gray',
+  red: 'DRAW "C4"    \'Red',
+  orange: 'DRAW "C6"    \'Orange',
+  yellow: 'DRAW "C14"   \'Yellow',
+  teal: 'DRAW "C3"    \'Teal',
+  green: 'DRAW "C2"    \'Green',
+  blue: 'DRAW "C1"    \'Blue',
+  violet: 'DRAW "C5"    \'Violet',
+  brown: 'DRAW "C8"    \'Brown'
 };
+
+const emitTurtleStatement = (
+  stmt: Extract<Statement, { type: 'forward' | 'turn' | 'home' | 'clear' | 'pen' }>,
+  p: LangProfile,
+  emit: (template: string, vars?: Record<string, string>) => void
+): void => {
+  const rawExpr = stmt.type === 'forward' || stmt.type === 'turn' ? convertExpr(stmt.expression, p) : '';
+
+  if (p.id === 'python') {
+    if (stmt.type === 'forward') {
+      if (stmt.pen === 'up') emit('draw.penup()');
+      emit(`draw.forward(${rawExpr})`);
+      if (stmt.pen === 'up') emit('draw.pendown()');
+    } else if (stmt.type === 'turn') {
+      emit(`draw.${stmt.rotate === 'left' ? 'left' : 'right'}(${rawExpr})`);
+    } else if (stmt.type === 'home') {
+      emit('draw.penup()');
+      emit('draw.home()');
+      emit('draw.pendown()');
+    } else if (stmt.type === 'clear') {
+      emit('draw.clearscreen()');
+    } else if (stmt.type === 'pen') {
+      emit(`draw.pencolor("${stmt.color || 'black'}")`);
+    }
+    return;
+  }
+
+  if (p.id === 'qbasic') {
+    if (stmt.type === 'forward') {
+      emit(`DRAW "${stmt.pen === 'up' ? 'B' : 'N'}" + STR$(${rawExpr})`);
+    } else if (stmt.type === 'turn') {
+      emit(`DRAW "${stmt.rotate === 'left' ? 'L' : 'R'}" + STR$(${rawExpr})`);
+    } else if (stmt.type === 'home') {
+      emit('DRAW "M320,240 TA90"');
+    } else if (stmt.type === 'clear') {
+      emit('CLS');
+    } else if (stmt.type === 'pen') {
+      emit(QB_PEN[stmt.color] ?? QB_PEN.black);
+    }
+    return;
+  }
+
+  const spec = p.turtle;
+  if (!spec) return;
+  if (stmt.type === 'forward') {
+    emit(stmt.pen === 'up' ? spec.move : spec.draw, { expr: stmt.expression.trim() });
+  } else if (stmt.type === 'turn') {
+    emit(stmt.rotate === 'left' ? spec.turnLeft : spec.turnRight, { expr: stmt.expression.trim() });
+  } else if (stmt.type === 'home') {
+    emit(spec.home);
+  } else if (stmt.type === 'clear') {
+    emit(spec.clear);
+  } else if (stmt.type === 'pen') {
+    emit(spec.pen, { color: colorLabel(stmt.color || 'black') });
+  }
+};
+
+const containsTurtle = (list: Statement[]): boolean =>
+  list.some((stmt) => {
+    if (['forward', 'turn', 'home', 'clear', 'pen'].includes(stmt.type)) return true;
+    if (stmt.type === 'if') return containsTurtle(stmt.thenBranch) || containsTurtle(stmt.elseBranch);
+    if (stmt.type === 'while' || stmt.type === 'for' || stmt.type === 'do') return containsTurtle(stmt.body);
+    return false;
+  });
 
 /** Generates a full program in the language described by `p`. */
 export function generateWithProfile(statements: Statement[], p: LangProfile): string {
@@ -472,9 +572,24 @@ export function generateWithProfile(statements: Statement[], p: LangProfile): st
 
   const varTypes = new Map<string, VariableType>();
   collectVarTypes(statements, varTypes);
+  const turtleUsed = containsTurtle(statements);
 
-  const header = fill(p.header, { declarations });
-  const body = genList(statements, p, p.bodyIndent, varTypes);
+  let header = fill(p.header, { declarations });
+  if (turtleUsed && p.id === 'python') {
+    header = header.replace('import math\n', 'import math\nimport turtle\n');
+  }
+  if (turtleUsed && p.turtle?.warning) {
+    if (p.id === 'bash' && header.startsWith('#!')) {
+      const [shebang, ...rest] = header.split('\n');
+      header = [shebang, p.turtle.warning, ...rest].join('\n');
+    } else {
+      header = `${p.turtle.warning}\n${header}`;
+    }
+  }
+  const bodyCore = genList(statements, p, p.bodyIndent, varTypes);
+  const body = turtleUsed && p.id === 'python'
+    ? [`${p.bodyIndent}draw = turtle.Turtle()`, bodyCore].filter(Boolean).join('\n')
+    : bodyCore;
   const footer = fill(p.footer, {});
 
   return [header, body, footer].filter((part) => part !== '').join('\n') + '\n';
@@ -1451,6 +1566,96 @@ export const PROFILES: Record<string, LangProfile> = {
     }
   })
 };
+
+// ── Turtle Graphics templates (Flowgorithm 4.5) ─────────────────────────────
+const commentTurtle = (prefix: string, warning?: string): TurtleSpec => ({
+  warning,
+  turnLeft: `${prefix}Turn Left @expr`,
+  turnRight: `${prefix}Turn Right @expr`,
+  move: `${prefix}Move @expr`,
+  draw: `${prefix}Draw @expr`,
+  home: `${prefix}Home`,
+  clear: `${prefix}Clear screen`,
+  pen: `${prefix}Color @color`
+});
+
+const warningSlash = "// Flowgorithm currently doesn't generate code for turtle graphics.";
+const warningDash = "-- Flowgorithm currently doesn't generate code for turtle graphics.";
+const warningHash = "# Flowgorithm currently doesn't generate code for turtle graphics.";
+const warningTick = "' Flowgorithm currently doesn't generate code for turtle graphics.";
+const warningBang = "! Flowgorithm currently doesn't generate code for turtle graphics.";
+const warningPercent = "% Flowgorithm currently doesn't generate code for turtle graphics.";
+
+const TURTLE_SPECS: Record<string, TurtleSpec> = {
+  ada: commentTurtle('-- ', warningDash),
+  applescript: commentTurtle('-- ', warningDash),
+  autohotkey: commentTurtle('; '),
+  bash: commentTurtle('# ', "# Flowgorithm doesn't generate code for turtle graphics."),
+  cpp: commentTurtle('// ', warningSlash),
+  csharp: commentTurtle('// ', warningSlash),
+  fortran: commentTurtle('! ', warningBang),
+  groovy: commentTurtle('// '),
+  ibo: commentTurtle('// '),
+  java: commentTurtle('// ', warningSlash),
+  javascript: commentTurtle('// ', warningSlash),
+  kotlin: commentTurtle('// ', warningSlash),
+  lua: commentTurtle('-- ', warningDash),
+  matlab: commentTurtle('% ', warningPercent),
+  netrexx: commentTurtle('-- '),
+  nim: commentTurtle('# ', warningHash),
+  pascal: {
+    warning: "{ Flowgorithm currently doesn't generate code for turtle graphics. }",
+    turnLeft: '{ Turn Left @expr }',
+    turnRight: '{ Turn Right @expr }',
+    move: '{ Move @expr }',
+    draw: '{ Draw @expr }',
+    home: '{ Home }',
+    clear: '{ Clear screen }',
+    pen: '{ Color @color }'
+  },
+  perl: commentTurtle('# ', warningHash),
+  php: commentTurtle('# ', warningHash),
+  powershell: commentTurtle('# ', warningHash),
+  ruby: commentTurtle('# ', warningHash),
+  scala: commentTurtle('// ', warningSlash),
+  smalltalk: {
+    turnLeft: '"Turn Left @expr"',
+    turnRight: '"Turn Right @expr"',
+    move: '"Move @expr"',
+    draw: '"Draw @expr"',
+    home: '"Home"',
+    clear: '"Clear screen"',
+    pen: '"Color @color"'
+  },
+  swift: commentTurtle('// ', warningSlash),
+  tsql: commentTurtle('-- ', warningDash),
+  typescript: commentTurtle('// ', warningSlash),
+  vba: commentTurtle("' ", warningTick),
+  vba_excel: commentTurtle("' ", warningTick),
+  vbnet: commentTurtle("' ", warningTick),
+  caddis: {
+    turnLeft: 'Turn Left @expr',
+    turnRight: 'Turn Right @expr',
+    move: 'Move @expr',
+    draw: 'Draw @expr',
+    home: 'Send Turtle Home',
+    clear: 'Clear screen',
+    pen: 'Color @color'
+  },
+  autopseudo: {
+    turnLeft: 'Turn left @expr',
+    turnRight: 'Turn right @expr',
+    move: 'Move @expr',
+    draw: 'Draw @expr',
+    home: 'Send Turtle Home',
+    clear: 'Clear Screen',
+    pen: 'Color @color'
+  }
+};
+
+for (const [id, spec] of Object.entries(TURTLE_SPECS)) {
+  if (PROFILES[id]) PROFILES[id].turtle = spec;
+}
 
 /** Every available source-code target, in Flowgorithm menu order. */
 export const CODE_LANGUAGES: { id: string; label: string }[] = [

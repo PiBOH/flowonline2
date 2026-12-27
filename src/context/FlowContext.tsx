@@ -10,10 +10,23 @@ import {
   InputBlock,
   OutputBlock,
   ForBlock,
-  CallBlock
+  CallBlock,
+  ForwardBlock,
+  TurnBlock,
+  PenBlock
 } from '../types/flow';
 import { ExpressionParser } from '../utils/parser';
 import { generateId } from '../utils/fprgParser';
+import {
+  createTurtleState,
+  moveTurtle,
+  rotateTurtle,
+  homeTurtle,
+  clearTurtle,
+  setPenColor,
+  normalizePenColor,
+  TurtleState
+} from '../utils/turtle';
 
 export type AppLayout = 'flowchart_only' | 'flow_console' | 'flow_variables' | 'triple_split' | 'flow_code';
 
@@ -53,6 +66,15 @@ const loadSavedProgram = (): SavedProgram | null => {
     return null;
   }
 };
+const evaluateTurtleNumber = (parser: ExpressionParser, expression: string, blockName: string): number => {
+  if (!expression.trim()) throw new Error(`Incomplete block: ${blockName} expression is empty.`);
+  const value = parser.parseAndEvaluate(expression);
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`${blockName} expression '${expression}' is not a number.`);
+  }
+  return value;
+};
+
 export type ColorSchemeType = 'classic' | 'pastel' | 'vibrant' | 'retro' | 'twilight' | 'black_white';
 
 interface FlowContextType {
@@ -94,7 +116,7 @@ interface FlowContextType {
   canRedo: boolean;
   
   // Flowchart Editing Actions
-  addBlock: (targetId: string | 'main_start' | 'main_end', type: 'declare' | 'assign' | 'input' | 'output' | 'if' | 'while' | 'for' | 'do' | 'call' | 'comment') => void;
+  addBlock: (targetId: string | 'main_start' | 'main_end', type: 'declare' | 'assign' | 'input' | 'output' | 'if' | 'while' | 'for' | 'do' | 'call' | 'comment' | 'forward' | 'turn' | 'home' | 'clear' | 'pen') => void;
   deleteBlock: (id: string) => void;
   updateBlock: (id: string, updatedFields: Partial<Statement>) => void;
   clearAll: () => void;
@@ -122,6 +144,11 @@ interface FlowContextType {
   stopRun: () => void;
   submitInput: (val: string) => void;
   clearConsole: () => void;
+
+  // Turtle Graphics output
+  turtle: TurtleState;
+  closeTurtle: () => void;
+  clearTurtleView: () => void;
 
   // SINGLE BLOCK SELECTION, COPY & PASTE (FOR 100% BACKWARDS COMPATIBILITY!)
   selectedBlockId: string | null;
@@ -311,7 +338,24 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [consoleMessages, setConsoleMessages] = useState<ConsoleMessage[]>([]);
   
   // Default speed set to maximum (100) as requested!
-  const [speed, setSpeed] = useState<number>(100); 
+  const [speed, setSpeed] = useState<number>(100);
+
+  // Turtle Graphics state (mutated in place by the VM, replaced shallowly for React)
+  const [turtle, setTurtle] = useState<TurtleState>(() => createTurtleState());
+  const turtleRef = useRef<TurtleState>(turtle);
+  const resetTurtle = () => {
+    const fresh = createTurtleState(turtleRef.current.runId + 1);
+    turtleRef.current = fresh;
+    setTurtle(fresh);
+  };
+  const closeTurtle = () => {
+    turtleRef.current.visible = false;
+    setTurtle({ ...turtleRef.current });
+  };
+  const clearTurtleView = () => {
+    clearTurtle(turtleRef.current);
+    setTurtle({ ...turtleRef.current });
+  };
 
   // Editor states
   const [editingBlock, setEditingBlock] = useState<Statement | null>(null);
@@ -412,6 +456,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setProgramAuthorState('');
     setSelectedBlockIds([]);
     stopRun();
+    resetTurtle();
   };
 
   // LOAD PROGRAM
@@ -419,6 +464,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     pushHistory(newStatements, title, author);
     setSelectedBlockIds([]);
     stopRun();
+    resetTurtle();
   };
 
   // CLEAR LOCAL STORAGE (remove saved flowchart backup)
@@ -502,7 +548,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // FLOWCHART EDIT ACTIONS (INSERT / REMOVE / UPDATE)
-  const addBlock = (targetId: string | 'main_start' | 'main_end', type: 'declare' | 'assign' | 'input' | 'output' | 'if' | 'while' | 'for' | 'do' | 'call' | 'comment') => {
+  const addBlock = (targetId: string | 'main_start' | 'main_end', type: 'declare' | 'assign' | 'input' | 'output' | 'if' | 'while' | 'for' | 'do' | 'call' | 'comment' | 'forward' | 'turn' | 'home' | 'clear' | 'pen') => {
     let newBlock: Statement;
     const randomId = generateId();
 
@@ -537,6 +583,21 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
       case 'comment':
         newBlock = { id: randomId, type: 'comment', text: 'Write comment here' };
         break;
+      case 'forward':
+        newBlock = { id: randomId, type: 'forward', expression: '', pen: 'down' };
+        break;
+      case 'turn':
+        newBlock = { id: randomId, type: 'turn', expression: '', rotate: 'right' };
+        break;
+      case 'home':
+        newBlock = { id: randomId, type: 'home' };
+        break;
+      case 'clear':
+        newBlock = { id: randomId, type: 'clear' };
+        break;
+      case 'pen':
+        newBlock = { id: randomId, type: 'pen', color: 'black' };
+        break;
     }
 
     const copy = structuredClone(statements);
@@ -563,8 +624,8 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     pushHistory(copy);
     stopRun();
 
-    // Auto-open editing modal for the newly added block for extremely high developer-UX!
-    setEditingBlock(newBlock);
+    // Home and Clear have no Flowgorithm properties dialog.
+    if (type !== 'home' && type !== 'clear') setEditingBlock(newBlock);
   };
 
   const deleteBlock = (id: string) => {
@@ -736,7 +797,10 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   // MODAL EDITOR HANDLERS
-  const openEditor = (block: Statement) => setEditingBlock(block);
+  const openEditor = (block: Statement) => {
+    if (block.type === 'home' || block.type === 'clear') return;
+    setEditingBlock(block);
+  };
   const closeEditor = () => setEditingBlock(null);
   const saveBlockFields = (fields: Partial<Statement>) => {
     if (editingBlock) {
@@ -782,6 +846,21 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
           break;
         case 'comment':
           // No-op execution
+          break;
+        case 'forward':
+          insts.push({ op: 'FORWARD', blockId: s.id, args: s });
+          break;
+        case 'turn':
+          insts.push({ op: 'TURN', blockId: s.id, args: s });
+          break;
+        case 'home':
+          insts.push({ op: 'HOME', blockId: s.id, args: s });
+          break;
+        case 'clear':
+          insts.push({ op: 'CLEAR', blockId: s.id, args: s });
+          break;
+        case 'pen':
+          insts.push({ op: 'PEN', blockId: s.id, args: s });
           break;
         case 'if': {
           const jumpIfFalseIdx = insts.length;
@@ -1081,6 +1160,41 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
           addConsoleMessage('system', `Function call: ${b.functionName}(${b.arguments || ''})`);
           break;
         }
+
+        case 'FORWARD': {
+          const b = inst.args as ForwardBlock;
+          const distance = evaluateTurtleNumber(parser, b.expression, 'Forward');
+          moveTurtle(turtleRef.current, distance, b.pen !== 'up');
+          setTurtle({ ...turtleRef.current });
+          break;
+        }
+
+        case 'TURN': {
+          const b = inst.args as TurnBlock;
+          const angle = evaluateTurtleNumber(parser, b.expression, 'Turn');
+          rotateTurtle(turtleRef.current, angle, b.rotate);
+          setTurtle({ ...turtleRef.current });
+          break;
+        }
+
+        case 'HOME': {
+          homeTurtle(turtleRef.current);
+          setTurtle({ ...turtleRef.current });
+          break;
+        }
+
+        case 'CLEAR': {
+          clearTurtle(turtleRef.current);
+          setTurtle({ ...turtleRef.current });
+          break;
+        }
+
+        case 'PEN': {
+          const b = inst.args as PenBlock;
+          setPenColor(turtleRef.current, normalizePenColor(b.color));
+          setTurtle({ ...turtleRef.current });
+          break;
+        }
       }
     } catch (e: unknown) {
       setExecutionStatus('error');
@@ -1123,6 +1237,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
       variablesRef.current = {};
       setVariables({});
       setConsoleMessages([]);
+      resetTurtle();
       addConsoleMessage('system', '--- Starting Diagram Execution ---');
     }
 
@@ -1158,6 +1273,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
       variablesRef.current = {};
       setVariables({});
       setConsoleMessages([]);
+      resetTurtle();
       addConsoleMessage('system', '--- Starting Step-by-Step Execution ---');
       setExecutionStatus('paused');
     }
@@ -1337,6 +1453,9 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
         stopRun,
         submitInput,
         clearConsole,
+        turtle,
+        closeTurtle,
+        clearTurtleView,
         // BACKWARDS-COMPATIBLE FALLBACKS (Zero-Config compatibility!)
         selectedBlockId,
         setSelectedBlockId,

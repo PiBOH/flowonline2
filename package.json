@@ -1,7 +1,7 @@
 {
   "name": "flowonline2",
   "private": true,
-  "version": "2.7.32-stable",
+  "version": "2.7.37-beta",
   "license": "AGPL-3.0",
   "type": "module",
   "scripts": {

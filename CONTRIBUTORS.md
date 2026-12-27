@@ -31,7 +31,7 @@ Commits are kept plain and machine-readable: the subject line carries the
 version (`v<version>: <summary>`) plus a short body, and **no participation
 trailers are used** — no `Co-authored-by:`, no `Signed-off-by:` added by
 tooling, and no "generated with" footer. Credit lives in this file and in the
-milestone log of `AGENTS.md`, so that no contributor is ever silently credited
+milestone log of `CHANGELOG.dev.md`, so that no contributor is ever silently credited
 out of proportion.
 
 To enumerate the people who committed to `main`:
@@ -45,7 +45,7 @@ git log --pretty=format:'%h %an <%ae>'
 The maintainer pair uses AI coding assistance (Codebuff, lmarena models, and
 similar tools) for code review, refactoring, and accelerated iteration.
 Provenance of AI-assisted work is documented in `CHANGELOG.md`, in the
-`AGENTS.md` milestone log and in the version history — not through commit
+`CHANGELOG.dev.md` milestone log and in the version history — not through commit
 trailers.
 **All diffs are validated by the human maintainers and shipped only after they
 sign off** — no commit is auto-merged.

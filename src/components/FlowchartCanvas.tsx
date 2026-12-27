@@ -348,12 +348,17 @@ export const FlowchartCanvas: React.FC = () => {
 
   // Small palette glyphs deliberately mirror the real BlockNode geometry.
   const paletteIcon = (type: BlockType): JSX.Element => {
-    const fill = type === 'input' ? '#BFE3FA' : type === 'output' ? '#CDEFC9' : type === 'if' ? '#F6B6C9' : type === 'call' ? '#E2C4F5' : type === 'declare' || type === 'assign' ? '#FFF8B8' : '#FFD89C';
+    const fill = type === 'input' ? '#BFE3FA' : type === 'output' || type === 'forward' || type === 'clear' ? '#CDEFC9' : type === 'if' ? '#F6B6C9' : type === 'call' ? '#E2C4F5' : type === 'declare' || type === 'assign' || type === 'turn' || type === 'home' || type === 'pen' ? '#FFF8B8' : '#FFD89C';
     if (type === 'input' || type === 'output') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><polygon points="8,2 52,2 46,23 2,23" fill={fill} stroke="#7A8A96" /></svg>;
     if (type === 'if') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><polygon points="27,2 52,12.5 27,23 2,12.5" fill={fill} stroke="#9D7182" /></svg>;
     if (type === 'while' || type === 'for' || type === 'do') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><polygon points="8,2 46,2 53,12.5 46,23 8,23 1,12.5" fill={fill} stroke="#A47A42" /></svg>;
     if (type === 'declare') return <svg width="54" height="27" viewBox="0 0 54 27" aria-hidden="true"><path d="M7 8V3H20L24 8" fill={fill} stroke="#9D9255"/><rect x="3" y="8" width="48" height="16" fill={fill} stroke="#9D9255"/></svg>;
     if (type === 'call') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><rect x="3" y="2" width="48" height="21" fill={fill} stroke="#8D62A7"/><line x1="10" y1="2" x2="10" y2="23" stroke="#8D62A7"/><line x1="44" y1="2" x2="44" y2="23" stroke="#8D62A7"/></svg>;
+    if (type === 'forward') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><polygon points="3,4 9,12.5 3,21 48,21 53,12.5 48,4" fill={fill} stroke="#3F7A3F"/></svg>;
+    if (type === 'turn') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><polygon points="2,12.5 8,3 46,3 52,12.5 46,22 8,22" fill={fill} stroke="#9D9255"/></svg>;
+    if (type === 'home') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><polygon points="27,2 4,6 4,22 50,22 50,6" fill={fill} stroke="#9D9255"/></svg>;
+    if (type === 'clear') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><polygon points="4,3 42,3 49,8 49,17 42,22 4,22" fill={fill} stroke="#3F7A3F"/><line x1="42" y1="3" x2="42" y2="22" stroke="#3F7A3F" strokeOpacity="0.55"/></svg>;
+    if (type === 'pen') return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><polygon points="4,3 4,22 42,22 51,12.5 42,3" fill={fill} stroke="#9D9255"/><line x1="42" y1="3" x2="42" y2="22" stroke="#9D9255" strokeOpacity="0.55"/></svg>;
     return <svg width="54" height="25" viewBox="0 0 54 25" aria-hidden="true"><rect x="2" y="2" width="50" height="21" fill={fill} stroke="#9D9255"/></svg>;
   };
 
@@ -532,6 +537,16 @@ export const FlowchartCanvas: React.FC = () => {
                 <button onClick={() => handleInsertBlockType('for')} className="p-2 text-left bg-[#FFE0AD] hover:bg-orange-100">{paletteIcon('for')}{t.blocks.for}</button>
                 <button onClick={() => handleInsertBlockType('do')} className="p-2 text-left bg-[#FFE0AD] hover:bg-orange-100">{paletteIcon('do')}{t.blocks.do}</button>
               </div>
+
+              <div className="col-span-4 bg-[#A9D3F0] border border-[#75A9C8] px-2 py-1 text-slate-700 font-semibold">Turtle Graphics</div>
+              <div className="col-span-4 grid grid-cols-5 gap-1">
+                {([['forward', 'bg-[#DDF5DD] hover:bg-green-100'], ['turn', 'bg-[#FFFBD5] hover:bg-yellow-100'], ['home', 'bg-[#FFFBD5] hover:bg-yellow-100'], ['clear', 'bg-[#DDF5DD] hover:bg-green-100'], ['pen', 'bg-[#FFFBD5] hover:bg-yellow-100']] as Array<[BlockType, string]>).map(([type, cls]) => (
+                  <button key={type} onClick={() => handleInsertBlockType(type)} className={`flex flex-col items-center gap-0.5 p-1.5 text-left ${cls}`}>
+                    {paletteIcon(type)}
+                    <span className="text-[10px]">{t.blocks[type]}</span>
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="mobile-palette col-span-4 grid md:hidden grid-cols-2 gap-1 text-[11px]">
               <div className="col-span-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2 py-1 flex items-center justify-between">
@@ -540,7 +555,7 @@ export const FlowchartCanvas: React.FC = () => {
               <button onClick={() => { pasteBlocks(activeInserter.parentId); setActiveInserter(null); }} disabled={copiedBlocks.length === 0} className="col-span-2 flex items-center justify-between p-1.5 border border-transparent hover:bg-indigo-50 disabled:opacity-30"><span className="flex items-center gap-2"><IconClipboard size={14} />{language === 'it' ? 'Incolla' : 'Paste'}</span><span className="text-[9px]">Ctrl+V</span></button>
               <div className="col-span-2 h-px bg-slate-200 my-1" />
               <div className="col-span-2 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">{language === 'it' ? 'Nuovo blocco' : 'New block'}</div>
-              {(['declare','assign','input','output','if','while','for','do','call','comment'] as BlockType[]).map((type) => <button key={type} onClick={() => handleInsertBlockType(type)} className="flex items-center gap-2 p-1.5 rounded hover:bg-slate-50 text-left border border-transparent"><span className="w-2.5 h-2.5 rounded-sm bg-slate-400" />{t.blocks[type]}</button>)}
+              {(['declare','assign','input','output','if','while','for','do','call','comment','forward','turn','home','clear','pen'] as BlockType[]).map((type) => <button key={type} onClick={() => handleInsertBlockType(type)} className="flex items-center gap-2 p-1.5 rounded hover:bg-slate-50 text-left border border-transparent"><span className="w-2.5 h-2.5 rounded-sm bg-slate-400" />{t.blocks[type]}</button>)}
             </div>
           </div>
         )}

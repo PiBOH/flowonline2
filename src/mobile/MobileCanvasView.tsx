@@ -14,6 +14,11 @@ const BLOCK_TYPES: Array<{ type: BlockType; label: string }> = [
   { type: 'do', label: 'Do' },
   { type: 'call', label: 'Call' },
   { type: 'comment', label: 'Comment' },
+  { type: 'forward', label: 'Forward' },
+  { type: 'turn', label: 'Turn' },
+  { type: 'home', label: 'Home' },
+  { type: 'clear', label: 'Clear' },
+  { type: 'pen', label: 'Pen' },
 ];
 
 const TYPE_LABELS: Record<BlockType, string> = Object.fromEntries(BLOCK_TYPES.map(({ type, label }) => [type, label])) as Record<BlockType, string>;
@@ -30,6 +35,11 @@ const statementSummary = (statement: Statement): string => {
     case 'for': return `${statement.variableName} = ${statement.startValue} to ${statement.endValue}`;
     case 'call': return `${statement.functionName}(${statement.arguments || ''})`;
     case 'comment': return statement.text;
+    case 'forward': return `${statement.expression}${statement.pen === 'up' ? ' (pen up)' : ''}`;
+    case 'turn': return `${statement.rotate === 'left' ? 'Left' : 'Right'} ${statement.expression}`;
+    case 'home': return 'Home';
+    case 'clear': return 'Clear';
+    case 'pen': return `Color ${statement.color.charAt(0).toUpperCase()}${statement.color.slice(1)}`;
   }
 };
 

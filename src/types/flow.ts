@@ -1,6 +1,7 @@
 export type Language = 'en' | 'en_GB' | 'de' | 'fr' | 'es' | 'it' | 'zh' | 'nl' | 'pt' | 'gl' | 'ru' | 'uk' | 'cs' | 'pl' | 'hu' | 'sl' | 'ja' | 'th' | 'id' | 'mn' | 'ar' | 'he' | 'fa';
 
 export type VariableType = 'Integer' | 'Real' | 'String' | 'Boolean';
+export type PenColor = 'black' | 'gray' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'violet' | 'brown';
 
 export interface VariableSymbol {
   name: string;
@@ -20,7 +21,12 @@ export type BlockType =
   | 'for'
   | 'do'
   | 'call'
-  | 'comment';
+  | 'comment'
+  | 'forward'
+  | 'turn'
+  | 'home'
+  | 'clear'
+  | 'pen';
 
 export interface BaseBlock {
   id: string;
@@ -93,6 +99,31 @@ export interface CommentBlock extends BaseBlock {
   text: string;
 }
 
+export interface ForwardBlock extends BaseBlock {
+  type: 'forward';
+  expression: string;
+  pen: 'down' | 'up';
+}
+
+export interface TurnBlock extends BaseBlock {
+  type: 'turn';
+  expression: string;
+  rotate: 'right' | 'left';
+}
+
+export interface HomeBlock extends BaseBlock {
+  type: 'home';
+}
+
+export interface ClearBlock extends BaseBlock {
+  type: 'clear';
+}
+
+export interface PenBlock extends BaseBlock {
+  type: 'pen';
+  color: PenColor;
+}
+
 export type Statement =
   | DeclareBlock
   | AssignBlock
@@ -103,7 +134,12 @@ export type Statement =
   | ForBlock
   | DoBlock
   | CallBlock
-  | CommentBlock;
+  | CommentBlock
+  | ForwardBlock
+  | TurnBlock
+  | HomeBlock
+  | ClearBlock
+  | PenBlock;
 
 // Instructions for the Virtual Machine (VM)
 export type OpCode =
@@ -116,7 +152,12 @@ export type OpCode =
   | 'JUMP_IF_FALSE'
   | 'INIT_FOR'
   | 'STEP_FOR'
-  | 'CALL_FUNC';
+  | 'CALL_FUNC'
+  | 'FORWARD'
+  | 'TURN'
+  | 'HOME'
+  | 'CLEAR'
+  | 'PEN';
 
 export interface Instruction {
   op: OpCode;
@@ -175,6 +216,41 @@ export interface TranslationCatalog {
     do: string;
     call: string;
     comment: string;
+    forward: string;
+    turn: string;
+    home: string;
+    clear: string;
+    pen: string;
+  };
+  shapes: {
+    draw: string;
+    move: string;
+    turnLeft: string;
+    turnRight: string;
+    home: string;
+    clear: string;
+    pen: string;
+  };
+  colors: Record<PenColor, string>;
+  turtle: {
+    title: string;
+    showTurtle: string;
+    darkMode: string;
+    showGrid: string;
+    thinnerPen: string;
+    thickerPen: string;
+    save: string;
+    copy: string;
+    clearWindow: string;
+    run: string;
+    step: string;
+    pause: string;
+    stop: string;
+    close: string;
+    saveSvg: string;
+    saveLogo: string;
+    copySuccess: string;
+    copyError: string;
   };
   modals: {
     title: string;
@@ -204,12 +280,24 @@ export interface TranslationCatalog {
     errorRequired: string;
     callFuncPlaceholder: string;
     commentPlaceholder: string;
+    pen: string;
+    penDown: string;
+    penUp: string;
+    right: string;
+    left: string;
     blockCommentLabel: string;
     blockCommentPlaceholder: string;
     declarePlaceholder: string;
     assignPlaceholder: string;
     inputPlaceholder: string;
     outputPlaceholder: string;
+    forwardTitle: string;
+    turnTitle: string;
+    penTitle: string;
+    forwardAbout: string;
+    turnAbout: string;
+    penAbout: string;
+    expressionPrompt: string;
   };
   console: {
     title: string;

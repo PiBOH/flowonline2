@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useFlow } from '../context/FlowContext';
-import { Statement, VariableType } from '../types/flow';
+import { PenColor, Statement, VariableType } from '../types/flow';
 import { translations } from '../utils/translations';
+import { PEN_COLORS } from '../utils/turtle';
 import { X, Save, AlertTriangle } from 'lucide-react';
 
 export const Modals: React.FC = () => {
@@ -30,6 +31,9 @@ export const Modals: React.FC = () => {
 
   const [text, setText] = useState('');
   const [commentText, setCommentText] = useState('');
+  const [pen, setPen] = useState<'down' | 'up'>('down');
+  const [rotate, setRotate] = useState<'right' | 'left'>('right');
+  const [penColor, setPenColorState] = useState<PenColor>('black');
 
   const [validationError, setValidationError] = useState('');
 
@@ -78,6 +82,17 @@ export const Modals: React.FC = () => {
         break;
       case 'comment':
         setText(editingBlock.text);
+        break;
+      case 'forward':
+        setExpression(editingBlock.expression);
+        setPen(editingBlock.pen);
+        break;
+      case 'turn':
+        setExpression(editingBlock.expression);
+        setRotate(editingBlock.rotate);
+        break;
+      case 'pen':
+        setPenColorState(editingBlock.color);
         break;
     }
   }, [editingBlock]);
@@ -150,6 +165,22 @@ export const Modals: React.FC = () => {
           if (!text.trim()) throw new Error(t.modals.errorRequired);
           fields.text = text.trim();
           break;
+
+        case 'forward':
+          if (!expression.trim()) throw new Error(t.modals.errorRequired);
+          fields.expression = expression.trim();
+          fields.pen = pen;
+          break;
+
+        case 'turn':
+          if (!expression.trim()) throw new Error(t.modals.errorRequired);
+          fields.expression = expression.trim();
+          fields.rotate = rotate;
+          break;
+
+        case 'pen':
+          fields.color = penColor;
+          break;
       }
 
       saveBlockFields(fields as Partial<Statement>);
@@ -157,6 +188,86 @@ export const Modals: React.FC = () => {
       setValidationError(err instanceof Error ? err.message : String(err));
     }
   };
+
+  // Flowgorithm-style dialogs for the three editable Turtle blocks.
+  if (editingBlock.type === 'forward' || editingBlock.type === 'turn' || editingBlock.type === 'pen') {
+    const isForward = editingBlock.type === 'forward';
+    const isTurn = editingBlock.type === 'turn';
+    const title = isForward ? t.modals.forwardTitle : isTurn ? t.modals.turnTitle : t.modals.penTitle;
+    const about = isForward ? t.modals.forwardAbout : isTurn ? t.modals.turnAbout : t.modals.penAbout;
+    return (
+      <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-4 select-none" onClick={(e) => { if (e.target === e.currentTarget) closeEditor(); }}>
+        <div onClick={(e) => e.stopPropagation()} className={`bg-white shadow-2xl border border-[#2060A0] w-full overflow-hidden flex flex-col ${isForward ? 'max-w-[538px]' : 'max-w-[448px]'}`} style={{ fontFamily: 'Segoe UI, Tahoma, sans-serif' }}>
+          <div className="px-4 py-3 text-white" style={{ background: '#4080C0', borderBottom: '1px solid #2060A0' }}>
+            <h3 className="text-[13px] font-bold leading-tight">{title}</h3>
+            <p className="text-[11px] leading-snug mt-1.5">{about}</p>
+          </div>
+          <form onSubmit={handleSave} className="p-4 space-y-3">
+            {validationError && (
+              <div className="flex items-center space-x-2 bg-red-50 border border-red-200 text-red-700 p-2 rounded text-xs font-semibold">
+                <AlertTriangle size={14} className="shrink-0" />
+                <span>{validationError}</span>
+              </div>
+            )}
+            {(isForward || isTurn) && (
+              <div>
+                <label className="block text-[11px] text-slate-700 mb-1">{t.modals.expressionPrompt}</label>
+                <textarea
+                  value={expression}
+                  onChange={(e) => setExpression(e.target.value)}
+                  className="w-full h-20 text-[12px] font-mono p-2 border border-slate-400 bg-white focus:border-[#4080C0] focus:outline-none resize-none"
+                  autoFocus
+                />
+                {isForward && (
+                  <label className="flex items-center space-x-2 mt-2 text-[11px] text-slate-700 cursor-pointer">
+                    <input type="checkbox" checked={pen === 'down'} onChange={(e) => setPen(e.target.checked ? 'down' : 'up')} className="cursor-pointer" />
+                    <span>{t.modals.penDown}</span>
+                  </label>
+                )}
+                {isTurn && (
+                  <div className="flex items-center space-x-5 mt-2 text-[11px] text-slate-700">
+                    <label className="flex items-center space-x-1.5 cursor-pointer">
+                      <input type="radio" name="turnDirection" checked={rotate === 'right'} onChange={() => setRotate('right')} className="cursor-pointer" />
+                      <span>{t.modals.right}</span>
+                    </label>
+                    <label className="flex items-center space-x-1.5 cursor-pointer">
+                      <input type="radio" name="turnDirection" checked={rotate === 'left'} onChange={() => setRotate('left')} className="cursor-pointer" />
+                      <span>{t.modals.left}</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+            {editingBlock.type === 'pen' && (
+              <div className="grid grid-cols-5 gap-2 pt-1">
+                {PEN_COLORS.map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => setPenColorState(c.name)}
+                    title={t.colors[c.name]}
+                    aria-label={t.colors[c.name]}
+                    className={`h-9 rounded-sm border-2 flex items-center justify-center transition ${penColor === c.name ? 'border-slate-900 shadow-inner' : 'border-slate-300 hover:border-slate-500'}`}
+                    style={{ background: c.hex }}
+                  >
+                    {penColor === c.name && <span className="w-3 h-3 rounded-full bg-white border-2 border-slate-900" />}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center justify-end space-x-2 pt-3">
+              <button type="submit" className="px-5 py-1.5 text-[11px] bg-[#4080C0] hover:bg-[#2060A0] text-white font-semibold border border-[#2060A0] rounded-sm transition">
+                {t.modals.ok}
+              </button>
+              <button type="button" onClick={closeEditor} className="px-5 py-1.5 text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold border border-slate-400 rounded-sm transition">
+                {t.modals.cancel}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 select-none animate-in fade-in duration-150" onClick={(e) => { if (e.target === e.currentTarget) closeEditor(); }}>
