@@ -86,6 +86,16 @@ The codebase must remain organized under `src/`:
 *   **Code generation:** `languageProfiles.ts` matches Flowgorithm templates — Python `import turtle` / `draw = turtle.Turtle()` with `penup/forward/pendown/left/right/home/clearscreen/pencolor`, QBasic `DRAW`/`CLS`/`DRAW "C..."`, and comment/pseudocode templates plus the unsupported-target warning header for the other 31 profiles.
 *   **UI labels:** all 23 translation catalogs in `src/utils/translations.ts` carry the turtle block, shape, color, modal and window keys.
 
+### Flowgorithm Core Engine (`src/flowgorithm/`)
+*   **Scope:** standalone, typed TypeScript port of the Flowgorithm core from `.ignore/flowgorithm/decompiled/` — `model.ts` (multi-function program, parameters, every statement tag), `values.ts` (Integer/Real/Boolean/String scalars and arrays, Flowgorithm conversions and errors), `expressions.ts` (tokenizer, recursive-descent parser and evaluator with Flowgorithm operator precedence), `builtins.ts`, `streams.ts` (file streams), `interpreter.ts` and `xml.ts` (legacy/modern XML parser and canonical serializer).
+*   **Execution semantics:** identifiers and function calls are case-insensitive; arithmetic returns Real and Real output uses 15 significant digits; Integer assignments truncate; `&` concatenates scalars; comparisons work on matching numbers/strings/booleans; `and`/`or` evaluate both operands eagerly; `While` is pre-test and `Do` is post-test; `For` is inclusive, requires a positive step and leaves the next value in its variable; block bodies use child scopes; array parameters pass by reference and scalar parameters by value; functions are isolated from caller variables and return their return variable converted to the declared return type.
+*   **File I/O:** `Open`/`Close`/`Read`/`Write` and `Eof()` match the decompiled `Stm`/`Exp.Stream` behavior: one read stream and one write stream; `Open` selects the stream by mode (write opens truncate the virtual file immediately), rejects invalid file-name characters and forbidden suffixes with `IllegalValue`, and reports `FileNotFound`/`FileAlreadyOpen`; `Write` appends one line per statement and flushes on `Close` and on program end; `Read` returns the next line (CRLF/LF/CR), converts it to the target type (`AssignTypeMismatch` on failure) including array elements, and reports `FileNotOpen`/`FileReadPastEnd`; `Close` requires the matching mode (`FileInvalidMode`); `Eof()` is true while the read stream is closed or exhausted. The standalone core uses an in-memory file store seeded by `FlowExecutionOptions.files` (paths normalized with `/`), combines file names with `FlowExecutionOptions.folder`, and returns the store snapshot in `FlowExecutionResult.files`.
+*   **Turtle execution:** `Forward`, `Turn`, `Home`, `Clear` and `Pen` validate numeric expressions (`ShapeTypeMismatch`), enqueue the same draw/move/turn/home/color actions as Flowgorithm and reuse `src/utils/turtle.ts` for geometry, command coalescing, bounds and the 10-color palette; `Home` keeps the drawing and resets position (0,0) and heading 90°, `Clear` resets drawing, commands, bounds and pen color, and `FlowExecutionResult.turtle` exposes the final state.
+*   **XML:** `parseFlowgorithmXml` accepts the 1.0 `variables` declaration form (including `arr[10]`), modern comma-separated declarations, optional attributes with Flowgorithm defaults, all core/turtle/file statement tags and comments; `serializeFlowgorithmXml` writes canonical lowercase Flowgorithm XML preserving metadata, function order, params, comments and control flow. All 26 external `.ignore/flowgorithm/examples-macos` examples and all `.fprg-files` examples round-trip through parse → serialize → parse.
+*   **Interactive session and UI integration:** `FlowSession` in `interpreter.ts` drives the same generator-based interpreter one step at a time: `step()` yields statement events with current variables, turtle state and new outputs, pauses with an input event (`provideInput()` resumes, `cancel()` closes streams), and exposes `filesSnapshot()`. `FlowContext.tsx` uses `FlowSession` for Run/Step/Pause/Stop, speed control, input validation and resume, console output/errors, variable watch, block highlight and `TurtleState` updates in the existing UI; the in-memory file store is kept between runs. `src/flowgorithm/bridge.ts` converts UI `Statement[]` into an `FgProgram` and maps block ids to `FgStatement` objects (skipping file/breakpoint statements) so loaded `.fprg` programs with functions, file I/O and turtle run unchanged; `FprgParser.parse` returns `program` from `parseFlowgorithmXml`, passed by Header and MobileApp to `loadProgram`.
+*   **Comments and breakpoints:** `comment` and `breakpoint` are no-ops during headless execution.
+*   **Tests:** `src/flowgorithm/engine.test.ts`, `src/flowgorithm/xml.test.ts`, `src/flowgorithm/examples-parity.test.ts`, `src/flowgorithm/io-turtle-parity.test.ts` and `src/flowgorithm/session.test.ts` cover semantics, error codes, XML round-trips, file I/O, turtle parity, interactive stepping/input/files and exact-output parity runs; `src/context/FlowContext.test.ts` covers the React execution bridge (run, step, input validation, functions and turtle).
+
 ### Documentation Language
 *   **English only:** All project documentation (`README.md`, `CONTRIBUTORS.md`, `CHANGELOG.md`, `CHANGELOG.dev.md`, `AGENTS.md`, `docs/*.md`, `.github/` templates) is written in English only.
 *   **Only exception — `MANUAL.md`:** It is the sole multilingual document (English, Italiano, Deutsch, Français, Español); keep all five language sections in sync.
@@ -568,7 +578,7 @@ Markdown where it aids: fenced code blocks with language tags, headings and list
 >
 > **Verified project facts:** Flowonline2 is a static, client-side React 18 and TypeScript application built with Vite. It is an educational flowchart editor and interpreter inspired by Flowgorithm, licensed under AGPL-3.0. It supports Flowgorithm-compatible `.fprg` XML import/export, JSON backups, visual execution, a step debugger, and source generation for Python, C++, Java, JavaScript, and C#.
 >
-> **Canonical version:** `2.7.37-beta` (from `version.txt`). If the application cannot load its version at runtime, the UI uses `0.0.0-UNKNOWN` rather than claiming an unverified version.
+> **Canonical version:** `2.7.40-beta` (from `version.txt`). If the application cannot load its version at runtime, the UI uses `0.0.0-UNKNOWN` rather than claiming an unverified version.
 >
 > **Important accuracy note:** The JSON-LD examples below are templates for the localized page or documentation route where they are published. A production page should emit only the language-specific block that matches its visible content, use its real canonical URL, and avoid duplicating the same `FAQPage` markup across unrelated pages.
 
@@ -619,7 +629,7 @@ Yes. Flowonline2 parses the native Flowgorithm XML structure and serializes edit
       "description": "A browser-based Flowgorithm-inspired flowchart editor and interpreter for learning and testing algorithms.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "en-US",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -678,7 +688,7 @@ Yes. The application reads and writes Flowgorithm `.fprg` XML, including nested 
       "description": "A browser-based Flowgorithm-inspired flowchart editor and interpreter for learning and testing algorithms.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "en-GB",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -737,7 +747,7 @@ Sì. L’app legge e scrive la struttura XML nativa di Flowgorithm, inclusi bloc
       "description": "Editor e interprete di diagrammi di flusso ispirato a Flowgorithm per imparare e verificare gli algoritmi nel browser.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "it",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -796,7 +806,7 @@ Ja. Flowonline2 verarbeitet die native Flowgorithm-XML-Struktur mit verschachtel
       "description": "Browserbasierter, von Flowgorithm inspirierter Flussdiagramm-Editor und Interpreter zum Lernen und Testen von Algorithmen.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "de",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -855,7 +865,7 @@ Oui. L’application lit et écrit la structure XML native de Flowgorithm, y com
       "description": "Éditeur et interpréteur de logigrammes inspiré de Flowgorithm pour apprendre et tester des algorithmes dans le navigateur.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "fr",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -914,7 +924,7 @@ Sí. Lee y escribe la estructura XML nativa de Flowgorithm, incluidos los bloque
       "description": "Editor e intérprete de diagramas de flujo inspirado en Flowgorithm para aprender y probar algoritmos en el navegador.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "es",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -973,7 +983,7 @@ Flowonline2 是一个运行在浏览器中的流程图编辑器和解释器，�
       "description": "受 Flowgorithm 启发的浏览器流程图编辑器和解释器，用于学习和测试算法。",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "zh",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1032,7 +1042,7 @@ Ja. De toepassing leest en schrijft de oorspronkelijke Flowgorithm-XML, inclusie
       "description": "Een op Flowgorithm geïnspireerde stroomdiagram-editor en interpreter in de browser voor het leren en testen van algoritmen.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "nl",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1091,7 +1101,7 @@ Sim. A aplicação lê e escreve a estrutura XML nativa do Flowgorithm, incluind
       "description": "Editor e interpretador de fluxogramas inspirado no Flowgorithm para aprender e testar algoritmos no navegador.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "pt",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1150,7 +1160,7 @@ Si. A aplicación le e escribe a estrutura XML nativa de Flowgorithm, incluídos
       "description": "Editor e intérprete de diagramas de fluxo inspirado en Flowgorithm para aprender e probar algoritmos no navegador.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "gl",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1209,7 +1219,7 @@ Flowonline2 — браузерный редактор и интерпретат�
       "description": "Браузерный редактор и интерпретатор блок-схем по мотивам Flowgorithm для изучения и проверки алгоритмов.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "ru",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1268,7 +1278,7 @@ Flowonline2 — це браузерний редактор та інтерпре
       "description": "Браузерний редактор та інтерпретатор блок-схем, натхненний Flowgorithm, для вивчення й перевірки алгоритмів.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "uk",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1327,7 +1337,7 @@ Ano. Aplikace čte a zapisuje nativní XML strukturu Flowgorithmu včetně vnoř
       "description": "Webový editor vývojových diagramů a interpret inspirovaný Flowgorithmem pro učení a testování algoritmů.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "cs",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1386,7 +1396,7 @@ Tak. Aplikacja odczytuje i zapisuje natywną strukturę XML Flowgorithm, w tym z
       "description": "Działający w przeglądarce edytor schematów blokowych i interpreter inspirowany Flowgorithm do nauki i testowania algorytmów.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "pl",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1445,7 +1455,7 @@ Igen. Az alkalmazás a Flowgorithm natív XML-struktúráját olvassa és írja,
       "description": "A Flowgorithm által inspirált böngészős folyamatábra-szerkesztő és értelmező algoritmusok tanulásához és teszteléséhez.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "hu",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1504,7 +1514,7 @@ Da. Aplikacija bere in zapisuje izvorno XML-strukturo Flowgorithma, vključno z 
       "description": "Urejevalnik diagramov poteka in interpreter v brskalniku, navdihnjen s Flowgorithmom, za učenje in preizkušanje algoritmov.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "sl",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1563,7 +1573,7 @@ Flowonline2 は、Flowgorithm に着想を得たブラウザー上のフロー�
       "description": "Flowgorithm に着想を得た、アルゴリズムの学習とテストのためのブラウザ型フローチャートエディター兼インタープリター。",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "ja",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1622,7 +1632,7 @@ Flowonline2 คือโปรแกรมแก้ไขและตีคว�
       "description": "เครื่องมือแก้ไขและตีความผังงานบนเบราว์เซอร์ที่ได้รับแรงบันดาลใจจาก Flowgorithm สำหรับเรียนรู้และทดสอบอัลกอริทึม",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "th",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1681,7 +1691,7 @@ Ya. Aplikasi membaca dan menulis struktur XML asli Flowgorithm, termasuk blok be
       "description": "Editor diagram alir dan interpreter berbasis peramban yang terinspirasi Flowgorithm untuk mempelajari dan menguji algoritme.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "id",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1740,7 +1750,7 @@ Flowonline2 нь Flowgorithm-оос санаа авсан, хөтөч дээр �
       "description": "Алгоритм сурах, туршихад зориулсан Flowgorithm-оос санаа авсан хөтөчийн урсгал диаграммын редактор ба интерпретатор.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "mn",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1801,7 +1811,7 @@ Yes. The repository documents `.fprg` as Flowgorithm XML and JSON as an internal
       "description": "A browser-based Flowgorithm-inspired flowchart editor and interpreter; this section uses a requested non-standard label and does not claim a language locale.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "und",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1860,7 +1870,7 @@ Flowonline2 هو محرّر ومفسّر للمخططات الانسيابية �
       "description": "محرر ومفسر للمخططات الانسيابية مستوحى من Flowgorithm لتعلم الخوارزميات واختبارها داخل المتصفح.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "ar",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1919,7 +1929,7 @@ Flowonline2 הוא עורך ומפרש תרשימי זרימה בדפדפן, ב�
       "description": "עורך ומפרש תרשימי זרימה בדפדפן, בהשראת Flowgorithm, ללימוד ובדיקת אלגוריתמים.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "he",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1978,7 +1988,7 @@ Flowonline2 یک ویرایشگر و مفسر نمودار جریان در مر�
       "description": "ویرایشگر و مفسر نمودار جریان در مرورگر، الهام‌گرفته از Flowgorithm، برای یادگیری و آزمایش الگوریتم‌ها.",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web Browser",
-      "softwareVersion": "2.7.37-beta",
+      "softwareVersion": "2.7.40-beta",
       "inLanguage": "fa",
       "isAccessibleForFree": true,
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -2010,7 +2020,7 @@ Flowonline2 یک ویرایشگر و مفسر نمودار جریان در مر�
 ### Editorial and implementation guidance
 
 - Publish the visible prose and the JSON-LD for a language on the same localized page; do not mark up questions that are not visible to users.
-- Keep `softwareVersion` synchronized with `version.txt`; the current repository value is `2.7.37-beta`.
+- Keep `softwareVersion` synchronized with `version.txt`; the current repository value is `2.7.40-beta`.
 - Keep the license claim synchronized with `LICENSE` and `package.json` (`AGPL-3.0`).
 - Use the repository’s actual canonical URL when deploying; the examples use the current GitHub Pages URL from `README.md`.
 - Treat `.fprg` as Flowgorithm XML interoperability, not as a claim that Flowonline2 is the official Flowgorithm product.

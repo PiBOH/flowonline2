@@ -1,32 +1,18 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import {
-  Statement,
-  VariableSymbol,
-  Instruction,
-  ConsoleMessage,
-  Language,
-  DeclareBlock,
-  AssignBlock,
-  InputBlock,
-  OutputBlock,
-  ForBlock,
-  CallBlock,
-  ForwardBlock,
-  TurnBlock,
-  PenBlock
-} from '../types/flow';
-import { ExpressionParser } from '../utils/parser';
+import type { Statement, VariableSymbol, ConsoleMessage, Language } from '../types/flow';
 import { generateId } from '../utils/fprgParser';
-import {
-  createTurtleState,
-  moveTurtle,
-  rotateTurtle,
-  homeTurtle,
-  clearTurtle,
-  setPenColor,
-  normalizePenColor,
-  TurtleState
-} from '../utils/turtle';
+import { createTurtleState, clearTurtle } from '../utils/turtle';
+import type { TurtleState } from '../utils/turtle';
+import { FgRuntimeError, FlowSession, isValidFlowInput } from '../flowgorithm';
+import type {
+  FlowInputRequest,
+  FlowSessionEvent,
+  FlowVariableView,
+  FgProgram,
+  FgStatement
+} from '../flowgorithm';
+import { buildProgramFromStatements, mapMainStatements } from '../flowgorithm/bridge';
+import type { ProgramExecutionSource } from '../flowgorithm/bridge';
 
 export type AppLayout = 'flowchart_only' | 'flow_console' | 'flow_variables' | 'triple_split' | 'flow_code';
 
@@ -48,6 +34,12 @@ const isValidStatement = (value: unknown): value is Statement => {
   return typeof stmt.id === 'string' && typeof stmt.type === 'string';
 };
 
+interface LoadedProgramSource {
+  program: FgProgram;
+  statements: Statement[];
+  source: ProgramExecutionSource;
+}
+
 const loadSavedProgram = (): SavedProgram | null => {
   try {
     if (typeof window === 'undefined') return null;
@@ -65,14 +57,6 @@ const loadSavedProgram = (): SavedProgram | null => {
   } catch {
     return null;
   }
-};
-const evaluateTurtleNumber = (parser: ExpressionParser, expression: string, blockName: string): number => {
-  if (!expression.trim()) throw new Error(`Incomplete block: ${blockName} expression is empty.`);
-  const value = parser.parseAndEvaluate(expression);
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`${blockName} expression '${expression}' is not a number.`);
-  }
-  return value;
 };
 
 export type ColorSchemeType = 'classic' | 'pastel' | 'vibrant' | 'retro' | 'twilight' | 'black_white';
@@ -129,7 +113,7 @@ interface FlowContextType {
    *     cleared state stays cleared (no debounce can resurrect it).
    */
   clearLocalStorage: (opts?: { alsoClearCurrentWork?: boolean }) => void;
-  loadProgram: (statements: Statement[], title: string, author: string) => void;
+  loadProgram: (statements: Statement[], title: string, author: string, program?: FgProgram) => void;
   
   // Modal Editor state
   editingBlock: Statement | null;
@@ -335,10 +319,13 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [variables, setVariables] = useState<Record<string, VariableSymbol>>({});
   const [currentBlockId, setCurrentBlockId] = useState<string | null>(null);
   const [executionStatus, setExecutionStatus] = useState<FlowContextType['executionStatus']>('idle');
+  const executionStatusRef = useRef<FlowContextType['executionStatus']>('idle');
   const [consoleMessages, setConsoleMessages] = useState<ConsoleMessage[]>([]);
   
   // Default speed set to maximum (100) as requested!
   const [speed, setSpeed] = useState<number>(100);
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
 
   // Turtle Graphics state (mutated in place by the VM, replaced shallowly for React)
   const [turtle, setTurtle] = useState<TurtleState>(() => createTurtleState());
@@ -404,11 +391,13 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // VM Compiler execution references
-  const instructionsRef = useRef<Instruction[]>([]);
-  const pcRef = useRef<number>(0);
-  const variablesRef = useRef<Record<string, VariableSymbol>>({});
+  // Flowgorithm core execution references
   const intervalIdRef = useRef<number | null>(null);
+  const sessionRef = useRef<FlowSession | null>(null);
+  const inputRequestRef = useRef<FlowInputRequest | null>(null);
+  const blockMapRef = useRef<WeakMap<FgStatement, string> | null>(null);
+  const filesRef = useRef<Record<string, string>>({});
+  const loadedProgramRef = useRef<LoadedProgramSource | null>(null);
 
   // Push history state helper
   const pushHistory = (newStmts: Statement[], newTitle = programTitle, newAuthor = programAuthor) => {
@@ -452,6 +441,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // CLEAR ALL
   const clearAll = () => {
     pushHistory([], 'Untitled Program', '');
+    loadedProgramRef.current = null;
     setProgramTitleState('Untitled Program');
     setProgramAuthorState('');
     setSelectedBlockIds([]);
@@ -460,8 +450,11 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // LOAD PROGRAM
-  const loadProgram = (newStatements: Statement[], title: string, author: string) => {
+  const loadProgram = (newStatements: Statement[], title: string, author: string, program?: FgProgram) => {
     pushHistory(newStatements, title, author);
+    loadedProgramRef.current = program
+      ? { program, statements: newStatements, source: mapMainStatements(program, newStatements) }
+      : null;
     setSelectedBlockIds([]);
     stopRun();
     resetTurtle();
@@ -537,6 +530,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // succeeded and we reset in full, or we returned early above and
     // the user's canvas stays untouched.
     if (opts?.alsoClearCurrentWork) {
+      loadedProgramRef.current = null;
       setStatements([]);
       setProgramTitleState('Untitled Program');
       setProgramAuthorState('');
@@ -809,419 +803,137 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // VIRTUAL MACHINE COMPILER
-  const compileProgram = (): Instruction[] => {
-    const insts: Instruction[] = [];
-    
-    // Add start execution block highlight
-    insts.push({ op: 'HIGHLIGHT', blockId: 'main_start' });
-    
-    compileList(statements, insts);
-    
-    // Add final end execution block highlight
-    insts.push({ op: 'HIGHLIGHT', blockId: 'main_end' });
-    
-    return insts;
+  // FLOWGORITHM CORE EXECUTION
+  const stopTimer = () => {
+    if (intervalIdRef.current !== null) {
+      window.clearInterval(intervalIdRef.current);
+      intervalIdRef.current = null;
+    }
   };
 
-  const compileList = (list: Statement[], insts: Instruction[]) => {
-    for (const s of list) {
-      insts.push({ op: 'HIGHLIGHT', blockId: s.id });
+  const updateExecutionStatus = (status: FlowContextType['executionStatus']) => {
+    executionStatusRef.current = status;
+    setExecutionStatus(status);
+  };
 
-      switch (s.type) {
-        case 'declare':
-          insts.push({ op: 'DECLARE', blockId: s.id, args: s });
-          break;
-        case 'assign':
-          insts.push({ op: 'ASSIGN', blockId: s.id, args: s });
-          break;
-        case 'input':
-          insts.push({ op: 'INPUT_PROMPT', blockId: s.id, args: s });
-          break;
-        case 'output':
-          insts.push({ op: 'OUTPUT', blockId: s.id, args: s });
-          break;
-        case 'call':
-          insts.push({ op: 'CALL_FUNC', blockId: s.id, args: s });
-          break;
-        case 'comment':
-          // No-op execution
-          break;
-        case 'forward':
-          insts.push({ op: 'FORWARD', blockId: s.id, args: s });
-          break;
-        case 'turn':
-          insts.push({ op: 'TURN', blockId: s.id, args: s });
-          break;
-        case 'home':
-          insts.push({ op: 'HOME', blockId: s.id, args: s });
-          break;
-        case 'clear':
-          insts.push({ op: 'CLEAR', blockId: s.id, args: s });
-          break;
-        case 'pen':
-          insts.push({ op: 'PEN', blockId: s.id, args: s });
-          break;
-        case 'if': {
-          const jumpIfFalseIdx = insts.length;
-          insts.push({ op: 'JUMP_IF_FALSE', blockId: s.id, args: { condition: s.condition, targetIdx: -1 } });
-          
-          compileList(s.thenBranch, insts);
-          
-          const jumpToEndIdx = insts.length;
-          insts.push({ op: 'JUMP', blockId: s.id, args: { targetIdx: -1 } });
-          
-          const elseStartIdx = insts.length;
-          compileList(s.elseBranch, insts);
-          
-          const endIdx = insts.length;
-          
-          // Patch offsets
-          insts[jumpIfFalseIdx].args.targetIdx = elseStartIdx;
-          insts[jumpToEndIdx].args.targetIdx = endIdx;
-          break;
-        }
-        case 'while': {
-          const loopHeaderIdx = insts.length - 1; // highlight is already compiled
-          const jumpIfFalseIdx = insts.length;
-          insts.push({ op: 'JUMP_IF_FALSE', blockId: s.id, args: { condition: s.condition, targetIdx: -1 } });
-          
-          compileList(s.body, insts);
-          
-          // Loop back to check condition
-          insts.push({ op: 'JUMP', blockId: s.id, args: { targetIdx: loopHeaderIdx } });
-          
-          const endIdx = insts.length;
-          insts[jumpIfFalseIdx].args.targetIdx = endIdx;
-          break;
-        }
-        case 'for': {
-          // 1. Assign loop variable its initial value
-          insts.push({ op: 'INIT_FOR', blockId: s.id, args: s });
-          
-          const conditionCheckIdx = insts.length;
-          // 2. Condition check: jump if condition is false
-          const jumpIfFalseIdx = insts.length;
-          insts.push({ op: 'JUMP_IF_FALSE', blockId: s.id, args: { condition: 'FOR_COND_CHECK', targetIdx: -1, forBlock: s } });
-          
-          // 3. Body
-          compileList(s.body, insts);
-          
-          // 4. Update index (increase or decrease step)
-          insts.push({ op: 'STEP_FOR', blockId: s.id, args: s });
-          
-          // 5. Jump back to condition
-          insts.push({ op: 'JUMP', blockId: s.id, args: { targetIdx: conditionCheckIdx } });
-          
-          const endIdx = insts.length;
-          insts[jumpIfFalseIdx].args.targetIdx = endIdx;
-          break;
-        }
-        case 'do': {
-          const loopStartIdx = insts.length;
-          
-          compileList(s.body, insts);
-          
-          // Highlight condition check
-          insts.push({ op: 'HIGHLIGHT', blockId: s.id });
-          
-          // Jump to start if condition is true
-          const checkIdx = insts.length;
-          insts.push({ op: 'JUMP_IF_FALSE', blockId: s.id, args: { condition: s.condition, targetIdx: checkIdx + 2 } });
-          insts.push({ op: 'JUMP', blockId: s.id, args: { targetIdx: loopStartIdx } });
-          break;
-        }
+  const toVariableRecord = (views: Record<string, FlowVariableView>): Record<string, VariableSymbol> => {
+    const record: Record<string, VariableSymbol> = {};
+    for (const view of Object.values(views)) {
+      record[view.name] = {
+        name: view.name,
+        type: view.type,
+        isArray: view.isArray,
+        arraySize: view.arraySize,
+        value: view.value
+      };
+    }
+    return record;
+  };
+
+  const syncSessionState = (event: FlowSessionEvent) => {
+    setVariables(toVariableRecord(event.variables));
+    turtleRef.current = event.turtle;
+    setTurtle({ ...event.turtle });
+    for (const output of event.outputs) {
+      addConsoleMessage('output', output);
+    }
+  };
+
+  const applySessionEvent = (event: FlowSessionEvent) => {
+    syncSessionState(event);
+    if (event.type === 'statement') {
+      const blockId = blockMapRef.current?.get(event.statement);
+      if (blockId !== undefined) {
+        setCurrentBlockId(blockId);
       }
+      return;
     }
+    if (event.type === 'input') {
+      const blockId = blockMapRef.current?.get(event.statement);
+      if (blockId !== undefined) {
+        setCurrentBlockId(blockId);
+      }
+      inputRequestRef.current = event.request;
+      updateExecutionStatus('input_pause');
+      addConsoleMessage('system', `Please enter a value for ${event.request.variable}:`);
+      stopTimer();
+      return;
+    }
+    inputRequestRef.current = null;
+    filesRef.current = event.result.files;
+    setCurrentBlockId(null);
+    updateExecutionStatus('finished');
+    addConsoleMessage('system', '--- Program Terminated Successfully ---');
+    stopTimer();
+    sessionRef.current = null;
   };
 
-  // VM STEP EXECUTOR
-  const executeStep = (): boolean => {
-    const insts = instructionsRef.current;
-    const pc = pcRef.current;
+  const handleSessionError = (session: FlowSession, error: unknown) => {
+    stopTimer();
+    sessionRef.current = null;
+    inputRequestRef.current = null;
+    filesRef.current = session.filesSnapshot();
+    const message = error instanceof Error ? error.message : String(error);
+    const isStepLimit = error instanceof FgRuntimeError && error.code === 'StepLimitExceeded';
+    updateExecutionStatus('error');
+    addConsoleMessage(
+      'error',
+      isStepLimit ? 'Execution stopped: maximum step count exceeded.' : `Error block: ${message}`
+    );
+  };
 
-    if (pc < 0 || pc >= insts.length) {
-      setExecutionStatus('finished');
-      setCurrentBlockId(null);
-      addConsoleMessage('system', '--- Program Terminated Successfully ---');
-      return false; // stop VM
-    }
-
-    const inst = insts[pc];
-    setCurrentBlockId(inst.blockId);
-    pcRef.current = pc + 1;
-
+  const advanceSession = (input?: string): boolean => {
+    const session = sessionRef.current;
+    if (session === null) return false;
     try {
-      const parser = new ExpressionParser(variablesRef.current);
-
-      switch (inst.op) {
-        case 'HIGHLIGHT':
-          break;
-
-        case 'DECLARE': {
-          const b = inst.args as DeclareBlock;
-          const varNames = b.variableName.split(',').map((n) => n.trim());
-          
-          for (const name of varNames) {
-            if (!name) continue;
-            let val: any = 0;
-            if (b.variableType === 'String') val = '';
-            if (b.variableType === 'Boolean') val = false;
-
-            let size = 0;
-            if (b.isArray) {
-              const parsedSize = parser.parseAndEvaluate(b.arraySize);
-              size = Math.max(1, Math.floor(Number(parsedSize)));
-              val = new Array(size).fill(b.variableType === 'String' ? '' : b.variableType === 'Boolean' ? false : 0);
-            }
-
-            variablesRef.current[name] = {
-              name,
-              type: b.variableType,
-              isArray: b.isArray,
-              arraySize: b.isArray ? size : undefined,
-              value: val
-            };
-          }
-          setVariables({ ...variablesRef.current });
-          break;
-        }
-
-        case 'ASSIGN': {
-          const b = inst.args as AssignBlock;
-          const name = b.variableName.trim();
-          const rValue = parser.parseAndEvaluate(b.expression);
-
-          if (name.includes('[') && name.endsWith(']')) {
-            const startBracket = name.indexOf('[');
-            const arrName = name.substring(0, startBracket).trim();
-            const indexExpr = name.substring(startBracket + 1, name.length - 1).trim();
-            
-            const indexParser = new ExpressionParser(variablesRef.current);
-            const indexVal = Math.floor(Number(indexParser.parseAndEvaluate(indexExpr)));
-
-            // CASE INSENSITIVE array symbol lookup
-            const sym = getVariableSymbol(arrName, variablesRef.current);
-            if (!sym) {
-              throw new Error(`Array '${arrName}' not defined.`);
-            }
-            if (!sym.isArray) {
-              throw new Error(`Variable '${arrName}' is not an array/vector.`);
-            }
-            if (indexVal < 0 || indexVal >= (sym.arraySize ?? 0)) {
-              throw new Error(`Index ${indexVal} out of bounds for array '${arrName}' (size: ${sym.arraySize}).`);
-            }
-
-            let validatedVal = rValue;
-            if (sym.type === 'Integer') validatedVal = Math.floor(Number(rValue));
-            if (sym.type === 'Real') validatedVal = Number(rValue);
-            if (sym.type === 'Boolean') validatedVal = Boolean(rValue);
-            if (sym.type === 'String') validatedVal = String(rValue);
-
-            // IMMUTABLE VALUE ARRAY REPLACEMENT (React-safe state updates!)
-            const updatedArr = [...sym.value];
-            updatedArr[indexVal] = validatedVal;
-            variablesRef.current[sym.name] = {
-              ...sym,
-              value: updatedArr
-            };
-          } else {
-            // CASE INSENSITIVE variable symbol lookup
-            const sym = getVariableSymbol(name, variablesRef.current);
-            if (!sym) {
-              throw new Error(`Variable '${name}' is not declared.`);
-            }
-
-            let validatedVal = rValue;
-            if (sym.type === 'Integer') validatedVal = Math.floor(Number(rValue));
-            if (sym.type === 'Real') validatedVal = Number(rValue);
-            if (sym.type === 'Boolean') validatedVal = Boolean(rValue);
-            if (sym.type === 'String') validatedVal = String(rValue);
-
-            // IMMUTABLE VALUE SYMBOL REPLACEMENT (React-safe state updates!)
-            variablesRef.current[sym.name] = {
-              ...sym,
-              value: validatedVal
-            };
-          }
-
-          setVariables({ ...variablesRef.current });
-          break;
-        }
-
-        case 'INPUT_PROMPT': {
-          const b = inst.args as InputBlock;
-          const name = b.variableName.trim();
-          let targetName = name;
-
-          if (name.includes('[') && name.endsWith(']')) {
-            const startBracket = name.indexOf('[');
-            targetName = name.substring(0, startBracket).trim();
-          }
-
-          // CASE INSENSITIVE variable symbol check
-          const sym = getVariableSymbol(targetName, variablesRef.current);
-          if (!sym) {
-            throw new Error(`Input variable '${targetName}' is not defined.`);
-          }
-
-          setExecutionStatus('input_pause');
-          addConsoleMessage('system', `Please enter a value for ${name}:`);
-          
-          if (intervalIdRef.current) {
-            window.clearInterval(intervalIdRef.current);
-            intervalIdRef.current = null;
-          }
-          return false;
-        }
-
-        case 'OUTPUT': {
-          const b = inst.args as OutputBlock;
-          const outVal = parser.parseAndEvaluate(b.expression);
-          addConsoleMessage('output', String(outVal));
-          break;
-        }
-
-        case 'JUMP':
-          pcRef.current = inst.args.targetIdx;
-          break;
-
-        case 'JUMP_IF_FALSE': {
-          const conditionStr = inst.args.condition;
-          
-          if (conditionStr === 'FOR_COND_CHECK') {
-            const b = inst.args.forBlock as ForBlock;
-            // CASE INSENSITIVE loop variable lookup
-            const sym = getVariableSymbol(b.variableName, variablesRef.current);
-            if (!sym) throw new Error(`Loop variable '${b.variableName}' not found.`);
-
-            const currentIdxVal = Number(sym.value);
-            const endVal = Number(parser.parseAndEvaluate(b.endValue));
-
-            const isContinuing = b.direction === 'inc' 
-              ? currentIdxVal <= endVal 
-              : currentIdxVal >= endVal;
-
-            if (!isContinuing) {
-              pcRef.current = inst.args.targetIdx;
-            }
-          } else {
-            const isTrue = Boolean(parser.parseAndEvaluate(conditionStr));
-            if (!isTrue) {
-              pcRef.current = inst.args.targetIdx;
-            }
-          }
-          break;
-        }
-
-        case 'INIT_FOR': {
-          const b = inst.args as ForBlock;
-          const name = b.variableName;
-          const startVal = parser.parseAndEvaluate(b.startValue);
-
-          // CASE INSENSITIVE lookup
-          const sym = getVariableSymbol(name, variablesRef.current);
-          if (!sym) {
-            throw new Error(`Loop variable '${name}' is not defined.`);
-          }
-          
-          // IMMUTABLE VALUE SYMBOL REPLACEMENT
-          variablesRef.current[sym.name] = {
-            ...sym,
-            value: sym.type === 'Integer' ? Math.floor(Number(startVal)) : Number(startVal)
-          };
-          setVariables({ ...variablesRef.current });
-          break;
-        }
-
-        case 'STEP_FOR': {
-          const b = inst.args as ForBlock;
-          const name = b.variableName;
-          const stepVal = Number(parser.parseAndEvaluate(b.stepValue));
-
-          // CASE INSENSITIVE lookup
-          const sym = getVariableSymbol(name, variablesRef.current);
-          if (!sym) throw new Error(`Loop variable '${name}' is not defined.`);
-
-          const currentVal = Number(sym.value);
-          const increment = b.direction === 'inc' ? stepVal : -stepVal;
-          
-          // IMMUTABLE VALUE SYMBOL REPLACEMENT
-          variablesRef.current[sym.name] = {
-            ...sym,
-            value: sym.type === 'Integer' ? Math.floor(currentVal + increment) : currentVal + increment
-          };
-          setVariables({ ...variablesRef.current });
-          break;
-        }
-
-        case 'CALL_FUNC': {
-          const b = inst.args as CallBlock;
-          addConsoleMessage('system', `Function call: ${b.functionName}(${b.arguments || ''})`);
-          break;
-        }
-
-        case 'FORWARD': {
-          const b = inst.args as ForwardBlock;
-          const distance = evaluateTurtleNumber(parser, b.expression, 'Forward');
-          moveTurtle(turtleRef.current, distance, b.pen !== 'up');
-          setTurtle({ ...turtleRef.current });
-          break;
-        }
-
-        case 'TURN': {
-          const b = inst.args as TurnBlock;
-          const angle = evaluateTurtleNumber(parser, b.expression, 'Turn');
-          rotateTurtle(turtleRef.current, angle, b.rotate);
-          setTurtle({ ...turtleRef.current });
-          break;
-        }
-
-        case 'HOME': {
-          homeTurtle(turtleRef.current);
-          setTurtle({ ...turtleRef.current });
-          break;
-        }
-
-        case 'CLEAR': {
-          clearTurtle(turtleRef.current);
-          setTurtle({ ...turtleRef.current });
-          break;
-        }
-
-        case 'PEN': {
-          const b = inst.args as PenBlock;
-          setPenColor(turtleRef.current, normalizePenColor(b.color));
-          setTurtle({ ...turtleRef.current });
-          break;
-        }
-      }
-    } catch (e: unknown) {
-      setExecutionStatus('error');
-      addConsoleMessage('error', `Error block: ${e instanceof Error ? e.message : String(e)}`);
-      setCurrentBlockId(inst.blockId);
-      if (intervalIdRef.current) {
-        window.clearInterval(intervalIdRef.current);
-        intervalIdRef.current = null;
-      }
+      const event = input === undefined ? session.step() : session.provideInput(input);
+      applySessionEvent(event);
+      return event.type !== 'finished' && event.type !== 'input';
+    } catch (error: unknown) {
+      handleSessionError(session, error);
       return false;
     }
+  };
 
-    return true;
-  }
+  const resolveExecutionSource = (): ProgramExecutionSource => {
+    const loaded = loadedProgramRef.current;
+    if (loaded !== null && loaded.statements === statements) {
+      return loaded.source;
+    }
+    return buildProgramFromStatements(statements, loaded?.program ?? null);
+  };
 
-  // Full speed intentionally skips animation/highlight updates and executes the
-  // VM in one turn, stopping only for user input or program termination.
-  const runAtFullSpeed = () => {
-    let steps = 0;
-    const maxSteps = 1_000_000;
-    while (steps < maxSteps && executeStep()) {
-      steps += 1;
+  const beginSession = (status: 'running' | 'paused', startMessage: string) => {
+    stopTimer();
+    const source = resolveExecutionSource();
+    blockMapRef.current = source.blockIds;
+    inputRequestRef.current = null;
+    setVariables({});
+    setConsoleMessages([]);
+    setCurrentBlockId(null);
+    resetTurtle();
+    sessionRef.current = new FlowSession(source.program, {
+      files: { ...filesRef.current },
+      turtleRunId: turtleRef.current.runId
+    });
+    addConsoleMessage('system', startMessage);
+    updateExecutionStatus(status);
+  };
+
+  const runSessionFullSpeed = () => {
+    while (advanceSession()) {
+      // advanceSession stops on input, completion or error.
     }
-    if (steps >= maxSteps) {
-      setExecutionStatus('error');
-      addConsoleMessage('error', 'Execution stopped: maximum step count exceeded.');
-    }
+  };
+
+  const startInterval = () => {
+    stopTimer();
+    const delay = Math.max(16, (101 - speedRef.current) * 10);
+    intervalIdRef.current = window.setInterval(() => {
+      if (!advanceSession()) {
+        stopTimer();
+      }
+    }, delay);
   };
 
   // CONTROLS
@@ -1231,34 +943,19 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLayout('triple_split'); // Automatically defaults to triple split (canvas + watch + console) for a perfect UX!
     }
 
-    if (executionStatus === 'idle' || executionStatus === 'stopped' || executionStatus === 'finished' || executionStatus === 'error') {
-      instructionsRef.current = compileProgram();
-      pcRef.current = 0;
-      variablesRef.current = {};
-      setVariables({});
-      setConsoleMessages([]);
-      resetTurtle();
-      addConsoleMessage('system', '--- Starting Diagram Execution ---');
+    const status = executionStatusRef.current;
+    if (status === 'input_pause') return;
+    if (status === 'idle' || status === 'stopped' || status === 'finished' || status === 'error') {
+      beginSession('running', '--- Starting Diagram Execution ---');
+    } else {
+      updateExecutionStatus('running');
     }
 
-    setExecutionStatus('running');
-
-    if (intervalIdRef.current) window.clearInterval(intervalIdRef.current);
-
-    if (intervalIdRef.current) { window.clearInterval(intervalIdRef.current); intervalIdRef.current = null; }
-    if (speed === 100) {
-      runAtFullSpeed();
+    if (speedRef.current === 100) {
+      runSessionFullSpeed();
       return;
     }
-
-    const delay = Math.max(16, (101 - speed) * 10);
-    intervalIdRef.current = window.setInterval(() => {
-      const activeStep = executeStep();
-      if (!activeStep && intervalIdRef.current) {
-        window.clearInterval(intervalIdRef.current);
-        intervalIdRef.current = null;
-      }
-    }, delay);
+    startInterval();
   };
 
   const stepRun = () => {
@@ -1267,132 +964,68 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLayout('triple_split');
     }
 
-    if (executionStatus === 'idle' || executionStatus === 'stopped' || executionStatus === 'finished' || executionStatus === 'error') {
-      instructionsRef.current = compileProgram();
-      pcRef.current = 0;
-      variablesRef.current = {};
-      setVariables({});
-      setConsoleMessages([]);
-      resetTurtle();
-      addConsoleMessage('system', '--- Starting Step-by-Step Execution ---');
-      setExecutionStatus('paused');
-    }
-
-    if (executionStatus === 'running') {
+    const status = executionStatusRef.current;
+    if (status === 'running') {
       pauseRun();
       return;
     }
+    if (status === 'input_pause') return;
 
-    executeStep();
+    if (status === 'idle' || status === 'stopped' || status === 'finished' || status === 'error') {
+      beginSession('paused', '--- Starting Step-by-Step Execution ---');
+    }
+
+    advanceSession();
   };
 
   const pauseRun = () => {
-    setExecutionStatus('paused');
-    if (intervalIdRef.current) {
-      window.clearInterval(intervalIdRef.current);
-      intervalIdRef.current = null;
+    stopTimer();
+    if (executionStatusRef.current === 'running') {
+      updateExecutionStatus('paused');
     }
   };
 
   const stopRun = () => {
-    setExecutionStatus('stopped');
-    setCurrentBlockId(null);
-    if (intervalIdRef.current) {
-      window.clearInterval(intervalIdRef.current);
-      intervalIdRef.current = null;
+    stopTimer();
+    const session = sessionRef.current;
+    if (session !== null) {
+      session.cancel();
+      filesRef.current = session.filesSnapshot();
+      sessionRef.current = null;
     }
+    inputRequestRef.current = null;
+    updateExecutionStatus('stopped');
+    setCurrentBlockId(null);
     addConsoleMessage('system', '--- Execution Interrupted ---');
   };
 
   const submitInput = (val: string) => {
-    if (executionStatus !== 'input_pause') return;
+    if (executionStatusRef.current !== 'input_pause') return;
+    const request = inputRequestRef.current;
+    if (request === null) return;
 
-    const inst = instructionsRef.current[pcRef.current - 1]; // active input block
-    const b = inst.args as InputBlock;
-    const name = b.variableName.trim();
-    let targetName = name;
-    let arrayIdx: number | null = null;
-
-    if (name.includes('[') && name.endsWith(']')) {
-      const startBracket = name.indexOf('[');
-      targetName = name.substring(0, startBracket).trim();
-      const indexExpr = name.substring(startBracket + 1, name.length - 1);
-      const indexParser = new ExpressionParser(variablesRef.current);
-      arrayIdx = Math.floor(Number(indexParser.parseAndEvaluate(indexExpr)));
-    }
-
-    // CASE INSENSITIVE lookup
-    const sym = getVariableSymbol(targetName, variablesRef.current);
-    if (!sym) {
-      setExecutionStatus('error');
-      addConsoleMessage('error', `Variable '${targetName}' is not defined.`);
+    if (!isValidFlowInput(val, request.valueType)) {
+      const message =
+        request.valueType === 'Integer'
+          ? 'Please enter a valid integer.'
+          : request.valueType === 'Real'
+            ? 'Please enter a valid real number.'
+            : request.valueType === 'Boolean'
+              ? "Please enter 'true' or 'false' for boolean type."
+              : 'Invalid input.';
+      addConsoleMessage('error', `Validation error: ${message}`);
+      addConsoleMessage('system', `Please enter a value for ${request.variable}:`);
       return;
     }
 
-    // CRITICAL FIX: Removed the prefix "> " from logged inputs to match Flowgorithm's clean look!
     addConsoleMessage('input', val);
-
-    try {
-      let parsedVal: any;
-      if (sym.type === 'Integer') {
-        parsedVal = parseInt(val, 10);
-        if (isNaN(parsedVal)) throw new Error('Please enter a valid integer.');
-      } else if (sym.type === 'Real') {
-        parsedVal = parseFloat(val);
-        if (isNaN(parsedVal)) throw new Error('Please enter a valid real number.');
-      } else if (sym.type === 'Boolean') {
-        const lVal = val.trim().toLowerCase();
-        if (lVal === 'true' || lVal === '1' || lVal === 'si' || lVal === 'yes') {
-          parsedVal = true;
-        } else if (lVal === 'false' || lVal === '0' || lVal === 'no') {
-          parsedVal = false;
-        } else {
-          throw new Error("Please enter 'true' or 'false' for boolean type.");
-        }
-      } else {
-        parsedVal = val;
-      }
-
-      if (sym.isArray && arrayIdx !== null) {
-        if (arrayIdx < 0 || arrayIdx >= (sym.arraySize ?? 0)) {
-          throw new Error('Array index out of bounds.');
-        }
-        
-        // IMMUTABLE STATE REPLACEMENT FOR ARRAYS IN INPUT
-        const updatedArr = [...sym.value];
-        updatedArr[arrayIdx] = parsedVal;
-        variablesRef.current[sym.name] = {
-          ...sym,
-          value: updatedArr
-        };
-      } else {
-        // IMMUTABLE STATE REPLACEMENT FOR SCALARS IN INPUT
-        variablesRef.current[sym.name] = {
-          ...sym,
-          value: parsedVal
-        };
-      }
-
-      setVariables({ ...variablesRef.current });
-
-      setExecutionStatus('running');
-      if (intervalIdRef.current) { window.clearInterval(intervalIdRef.current); intervalIdRef.current = null; }
-      if (speed === 100) {
-        runAtFullSpeed();
-        return;
-      }
-
-      const delay = Math.max(16, (101 - speed) * 10);
-      intervalIdRef.current = window.setInterval(() => {
-        const activeStep = executeStep();
-        if (!activeStep && intervalIdRef.current) {
-          window.clearInterval(intervalIdRef.current);
-          intervalIdRef.current = null;
-        }
-      }, delay);
-    } catch (e: unknown) {
-      addConsoleMessage('error', `Validation error: ${e instanceof Error ? e.message : String(e)}`);
-      addConsoleMessage('system', `Please enter a value for ${name}:`);
+    inputRequestRef.current = null;
+    updateExecutionStatus('running');
+    if (!advanceSession(val)) return;
+    if (speedRef.current === 100) {
+      runSessionFullSpeed();
+    } else {
+      startInterval();
     }
   };
 
@@ -1407,7 +1040,8 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     return () => {
-      if (intervalIdRef.current) window.clearInterval(intervalIdRef.current);
+      if (intervalIdRef.current !== null) window.clearInterval(intervalIdRef.current);
+      sessionRef.current?.cancel();
     };
   }, []);
 

@@ -125,7 +125,7 @@ const MobileApp: React.FC = () => {
         flow.loadProgram(backup.statements, backup.title || 'Untitled Program', backup.author || '');
       } else {
         const parsed = FprgParser.parse(text);
-        flow.loadProgram(parsed.statements, parsed.title || file.name.replace(/\.fprg$/i, ''), parsed.author || '');
+        flow.loadProgram(parsed.statements, parsed.title || file.name.replace(/\.fprg$/i, ''), parsed.author || '', parsed.program);
       }
       setMessage({ text: 'File opened.', tone: 'success' });
     } catch {

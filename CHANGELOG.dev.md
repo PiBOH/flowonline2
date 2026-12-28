@@ -1,3 +1,56 @@
+## [2.7.40-beta] - 2026-12-28
+
+**Milestone 96 — Core Engine Integration in UI Execution**
+
+### ✨ Added
+
+- [WEB] **Interactive core session (`src/flowgorithm/interpreter.ts`):** generator-based execution of statements, expressions and user functions plus `FlowSession` (`step`, `provideInput`, `cancel`, `filesSnapshot`), statement/input/finished events with variable snapshots (`FlowVariableView`), turtle state and outputs, `FlowInputRequest`, `isValidFlowInput` and `FlowExecutionOptions.turtleRunId`; `executeFlowProgram` uses the same engine.
+- [WEB] **UI program bridge (`src/flowgorithm/bridge.ts`):** converts UI `Statement[]` to an `FgProgram` with a `WeakMap` of block ids and maps loaded `.fprg` Main statements to UI block ids while skipping file/breakpoint statements not shown by the editor.
+- [WEB] **Full `.fprg` execution:** `FprgParser.parse` returns the full `program` from `parseFlowgorithmXml`; Header and MobileApp pass it to `FlowContext.loadProgram`, so real programs with multiple functions, file I/O and turtle run on the core interpreter while the editor shows `Main`.
+- [WEB] **FlowContext core execution:** Run/Step/Pause/Stop, speed timer, input pause/validation/resume, console output/errors, variable watch, block highlight, `TurtleState` updates and the in-memory file store now run through `FlowSession`; Flowgorithm error messages and the step limit are shown in the existing console.
+- [WEB] **Tests:** `src/flowgorithm/session.test.ts` covers stepping, input, variables, turtle, file I/O, functions and the UI bridge; `src/context/FlowContext.test.ts` covers React run, input validation, stepping, stop and a loaded multi-function `.fprg`.
+
+### 🔧 Changed
+
+- [WEB] **`AGENTS.md`:** documented the interactive session, UI bridge, full `.fprg` loading, FlowContext integration and tests; synced version metadata to `2.7.40-beta`.
+- [WEB] Version bumped to `2.7.40-beta`.
+
+## [2.7.39-beta] - 2026-12-28
+
+**Milestone 95 — Core Engine File I/O and Turtle Execution**
+
+### ✨ Added
+
+- [WEB] **Core file I/O (`src/flowgorithm/streams.ts`):** `Open`/`Close`/`Read`/`Write` and `Eof()` now execute with Flowgorithm stream semantics: single read and write streams, mode validation, line-based writes flushed on close and program end, write-open truncation, CRLF/LF/CR line reads, typed conversion (`Integer`, `Real`, `Boolean`, `String`) including array targets, forbidden file-name characters and suffixes, and `FileNotFound`, `FileAlreadyOpen`, `FileNotOpen`, `FileInvalidMode`, `FileReadPastEnd` and `AssignTypeMismatch` errors. The browser-safe core uses an in-memory file store seeded by `options.files`, combines names with `options.folder`, and exposes written files in `result.files`.
+- [WEB] **Core turtle execution:** `Forward`, `Turn`, `Home`, `Clear` and `Pen` now run through the shared `src/utils/turtle.ts` model with Flowgorithm numeric validation, screen-oriented geometry, angle normalization, ±1,000,000 fence, bounds expansion by 32, command coalescing and the 10-color palette; `result.turtle` exposes the final `TurtleState`.
+- [WEB] **Parity tests:** `src/flowgorithm/io-turtle-parity.test.ts` covers file round trips, CRLF and typed reads, flush on program end, write-open truncation, stream errors, filename validation, turtle square geometry, pen up/turn/color/home/clear, bounds and invalid expressions. Core statements and built-ins no longer raise `UnsupportedFeature`.
+
+### 🔧 Changed
+
+- [WEB] **`AGENTS.md`:** updated the core engine section with file I/O, turtle execution, options/results and test coverage, and synced version metadata to `2.7.39-beta`.
+- [WEB] Version bumped to `2.7.39-beta`.
+
+### 🐛 Fixed
+
+- [WEB] **Core file I/O review fixes:** write-mode `Open` now truncates the virtual file at open time like the decompiled `Stream.Open`, so a following read sees an empty file before `Close`; stream reset logic is shared and the dead close-error path was removed.
+
+## [2.7.38-beta] - 2026-12-27
+
+**Milestone 94 — Flowgorithm Core Engine Port (Phase 1)**
+
+### ✨ Added
+
+- [WEB] **Standalone Flowgorithm engine (`src/flowgorithm/`):** typed multi-function model, Flowgorithm value types and arrays, expression tokenizer/parser/evaluator with Flowgorithm operator precedence and type rules, core interpreter, and XML parser/serializer (`parseFlowgorithmXml`, `serializeFlowgorithmXml`, `executeFlowProgram`).
+- [WEB] **Execution semantics:** Real arithmetic with 15-digit output formatting, Integer truncation and conversions, scalar concatenation, ordinal string comparisons, eager boolean operators, pre-test `While`, post-test `Do`, inclusive `For` with positive step and exit value, child block scopes, array parameters by reference, scalar parameters by value, function return variables, recursion, and built-in math/string/conversion/array functions plus `Random`.
+- [WEB] **XML compatibility:** reads legacy `variables` declarations (including `arr[10]`), modern comma-separated declarations, array/size attributes, missing-attribute defaults and every Flowgorithm statement tag; serializes canonical lowercase Flowgorithm XML preserving metadata, function order, parameters, comments and control flow.
+- [WEB] **Parity tests:** `src/flowgorithm/engine.test.ts`, `xml.test.ts` and `examples-parity.test.ts` cover engine semantics, XML round-trips, all 26 `.ignore/flowgorithm/examples-macos` examples, all repository `.fprg-files` examples and exact-output runs of representative programs.
+- [WEB] **Core scope limit:** turtle statements, file statements (`open`/`close`/`read`/`write`), `Eof` and turtle drawing raise `UnsupportedFeature`; `comment` and `breakpoint` are no-ops in headless execution until later integration phases.
+
+### 🔧 Changed
+
+- [WEB] **`AGENTS.md`:** documented the `src/flowgorithm/` engine architecture and synced version metadata to `2.7.38-beta`.
+- [WEB] Version bumped to `2.7.38-beta`.
+
 ## [2.7.37-beta] - 2026-12-27
 
 **Milestone 93 — Turtle Graphics Support (Issue #5)**

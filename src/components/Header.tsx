@@ -5,7 +5,7 @@ import { FprgParser } from '../utils/fprgParser';
 import { exportToPNG, exportToPDF } from '../utils/exportUtils';
 import { WinUIDialog } from './WinUIDialog';
 import { StatusDot } from './StatusDot';
-import { Language } from '../types/flow';
+import type { Language, Statement } from '../types/flow';
 import { EXAMPLE_PROGRAMS, type ExampleProgram } from '../utils/examplePrograms';
 import { tooltip } from '../utils/tooltipTranslations';
 
@@ -1921,7 +1921,8 @@ Flowonline2 is a web-based replica of Flowgorithm (Windows version 2.0.3).
       try {
         let title = example.name;
         let author = example.author;
-        let statements;
+        let statements: Statement[];
+        let program: ReturnType<typeof FprgParser.parse>['program'] | undefined;
         if (example.format === 'json') {
           const parsed = JSON.parse(example.content);
           statements = parsed.statements || [];
@@ -1932,8 +1933,9 @@ Flowonline2 is a web-based replica of Flowgorithm (Windows version 2.0.3).
           statements = parsed.statements;
           title = parsed.title || title;
           author = parsed.author || author;
+          program = parsed.program;
         }
-        loadProgram(statements, title, author);
+        loadProgram(statements, title, author, program);
         const nextRecent = [example.path, ...recentExamples.filter((path) => path !== example.path)].slice(0, 10);
         setRecentExamples(nextRecent);
         localStorage.setItem('flowonline2_example_recent', JSON.stringify(nextRecent));
@@ -1979,7 +1981,7 @@ Flowonline2 is a web-based replica of Flowgorithm (Windows version 2.0.3).
         } else {
           // Parse FPRG (DO NOT TOUCH THIS LOGIC AS REQUESTED!)
           const parsed = FprgParser.parse(content);
-          loadProgram(parsed.statements, parsed.title, parsed.author);
+          loadProgram(parsed.statements, parsed.title, parsed.author, parsed.program);
         }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

@@ -1,5 +1,7 @@
 import { Statement, VariableType } from '../types/flow';
 import { normalizePenColor } from './turtle';
+import { parseFlowgorithmXml } from '../flowgorithm';
+import type { FgProgram } from '../flowgorithm';
 
 // Generate a random ID for nodes
 export function generateId(): string {
@@ -28,7 +30,7 @@ export class FprgParser {
   /**
    * Parses an FPRG XML string and extracts the Main function's body statements.
    */
-  public static parse(xmlString: string): { statements: Statement[]; title: string; author: string } {
+  public static parse(xmlString: string): { statements: Statement[]; title: string; author: string; program: FgProgram } {
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(xmlString, 'text/xml');
 
@@ -64,13 +66,14 @@ export class FprgParser {
       throw new Error("No 'Main' function found in the .fprg file.");
     }
 
+    const program = parseFlowgorithmXml(xmlString);
     const bodyNode = mainFunc.getElementsByTagName('body')[0];
     if (!bodyNode) {
-      return { statements: [], title, author };
+      return { statements: [], title, author, program };
     }
 
     const statements = this.parseStatements(bodyNode);
-    return { statements, title, author };
+    return { statements, title, author, program };
   }
 
   private static parseStatements(parentEl: Element): Statement[] {
