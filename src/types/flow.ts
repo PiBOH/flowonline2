@@ -1,4 +1,4 @@
-export type Language = 'en' | 'en_GB' | 'de' | 'fr' | 'es' | 'it' | 'zh' | 'nl' | 'pt' | 'gl' | 'ru' | 'uk' | 'cs' | 'pl' | 'hu' | 'sl' | 'ja' | 'th' | 'id' | 'mn' | 'ar' | 'he' | 'fa';
+export type Language = 'en' | 'en_GB' | 'de' | 'fr' | 'es' | 'it' | 'zh' | 'nl' | 'pt' | 'gl' | 'ru' | 'uk' | 'cs' | 'pl' | 'hu' | 'sl' | 'ja' | 'th' | 'id' | 'mn' | 'ar' | 'he' | 'fa' | 'tr';
 
 export type VariableType = 'Integer' | 'Real' | 'String' | 'Boolean';
 export type PenColor = 'black' | 'gray' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'violet' | 'brown';
