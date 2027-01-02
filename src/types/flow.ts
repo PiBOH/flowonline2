@@ -141,30 +141,6 @@ export type Statement =
   | ClearBlock
   | PenBlock;
 
-// Instructions for the Virtual Machine (VM)
-export type OpCode =
-  | 'HIGHLIGHT'
-  | 'DECLARE'
-  | 'ASSIGN'
-  | 'INPUT_PROMPT'
-  | 'OUTPUT'
-  | 'JUMP'
-  | 'JUMP_IF_FALSE'
-  | 'INIT_FOR'
-  | 'STEP_FOR'
-  | 'CALL_FUNC'
-  | 'FORWARD'
-  | 'TURN'
-  | 'HOME'
-  | 'CLEAR'
-  | 'PEN';
-
-export interface Instruction {
-  op: OpCode;
-  blockId: string;
-  args?: any;
-}
-
 export interface ConsoleMessage {
   id: string;
   type: 'input' | 'output' | 'error' | 'system';

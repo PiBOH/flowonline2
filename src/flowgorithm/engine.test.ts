@@ -145,7 +145,9 @@ describe('Flowgorithm expressions and values', () => {
     expectError(() => run('<output expression="ToFixed(3.14, 0)"/>'), 'IllegalValue');
     expectError(() => run('<output expression="ToFixed(3, 2)"/>'), 'ArgTypeMismatch');
     expectError(() => run('<output expression="ToReal(&quot;abc&quot;)"/>'), 'IllegalValue');
+    expectError(() => run('<output expression="ToReal(&quot;+&quot;)"/>'), 'IllegalValue');
     expectError(() => run('<output expression="ToInteger(&quot;1.2.3&quot;)"/>'), 'IllegalValue');
+    expectError(() => run('<output expression="ToInteger(&quot;.&quot;)"/>'), 'IllegalValue');
     expectError(() => run('<output expression="Char(&quot;abc&quot;, 3)"/>'), 'IllegalValue');
     expectError(() => run('<output expression="ToCode(&quot;AB&quot;)"/>'), 'IllegalValue');
     expectError(() => run('<output expression="Size(5)"/>'), 'ArgTypeMismatch');

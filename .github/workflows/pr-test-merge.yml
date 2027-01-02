@@ -6,7 +6,7 @@ name: PR Test & Auto-Merge
 #
 # Triggers:
 # - pull_request: opened, synchronize, reopened, ready_for_review (every PR)
-# - issue_comment: a comment containing `/testpr` on a pull request
+# - issue_comment: a comment containing `/testpr` or `@testpr` on a pull request
 # - workflow_dispatch: manual run with a PR number
 #
 # The check job runs PR code with read-only permissions. The report job has
@@ -33,7 +33,7 @@ concurrency:
 jobs:
   test:
     name: Run checks
-    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/testpr'))
+    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && (contains(github.event.comment.body, '/testpr') || contains(github.event.comment.body, '@testpr')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -129,11 +129,24 @@ jobs:
           path: .pr-test-logs
           retention-days: 7
 
+      - name: Fail when any check failed
+        if: always()
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          TYPECHECK_OUTCOME: ${{ steps.typecheck.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+        run: |
+          if [ "${INSTALL_OUTCOME:-unknown}" != "success" ] || [ "${TYPECHECK_OUTCOME:-unknown}" != "success" ] || [ "${BUILD_OUTCOME:-unknown}" != "success" ] || [ "${TEST_OUTCOME:-unknown}" != "success" ]; then
+            echo "::error::One or more PR checks failed."
+            exit 1
+          fi
+
   report:
     name: Comment, label and merge
     needs: test
     # Fork PRs opened via pull_request get a read-only token, so the report
-    # job is skipped there; comment `/testpr` on the PR to comment and merge.
+    # job is skipped there; comment `/testpr` or `@testpr` on the PR to comment and merge.
     if: always() && needs.test.result != 'cancelled' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
@@ -262,7 +275,7 @@ jobs:
             'Unit tests failed' \
             'Run `npm test` locally. Fix the failing test or the code it covers; the excerpt shows the failing test names and assertion messages.'
 
-          printf '\n---\n\nFix the failed checks, then push a new commit. The checks run again automatically, or comment `/testpr` to rerun them.\n' >> comment.md
+          printf '\n---\n\nFix the failed checks, then push a new commit. The checks run again automatically, or comment `/testpr` or `@testpr` to rerun them.\n' >> comment.md
 
       - name: Comment failure and remove approval label
         if: steps.result.outputs.passed != 'true'
@@ -273,8 +286,6 @@ jobs:
           set -euo pipefail
           gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label approved >/dev/null 2>&1 || true
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
-          echo "::error::PR checks failed; see the comment on the pull request."
-          exit 1
 
       - name: Merge pull request and comment approval
         if: steps.result.outputs.passed == 'true'
@@ -333,7 +344,7 @@ jobs:
               printf '**How to fix:**\n\n'
               printf '1. If the PR has conflicts with `main`, update the branch: `git fetch origin`, merge or rebase `origin/main`, resolve the conflicts, commit and push.\n'
               printf '2. If `main` requires reviews or specific status checks, ask a maintainer to merge manually.\n'
-              printf '3. Push a fix or comment `/testpr` to run the workflow again.\n'
+              printf '3. Push a fix or comment `/testpr` or `@testpr` to run the workflow again.\n'
               printf '\n- **Commit tested:** `%s`\n- **Workflow run:** [view logs](%s)\n' "$HEAD_SHA" "$RUN_URL"
             } > comment.md
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md

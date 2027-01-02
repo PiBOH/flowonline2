@@ -13,6 +13,62 @@ function toFgStatements(
   return statements.map((statement) => toFgStatement(statement, blockIds));
 }
 
+function encodeCoreString(value: string): string {
+  if (!value.includes('"')) return `"${value}"`;
+  return value
+    .split('"')
+    .map((part) => `"${part}"`)
+    .join(' & ToChar(34) & ');
+}
+
+/**
+ * The editor stores newlines as an unquoted `\n` token and supports backslash
+ * escapes inside strings (legacy Flowonline2 syntax). The core parser follows
+ * Flowgorithm syntax, so translate those forms before execution.
+ */
+function toCoreExpression(source: string): string {
+  let result = '';
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '"') {
+      let j = i + 1;
+      let value = '';
+      let closed = false;
+      while (j < source.length) {
+        const current = source[j];
+        if (current === '"') {
+          closed = true;
+          break;
+        }
+        if (current === '\\' && j + 1 < source.length) {
+          const escaped = source[j + 1];
+          value += escaped === 'n' ? '\n' : escaped === 'r' ? '\r' : escaped === 't' ? '\t' : escaped;
+          j += 2;
+        } else {
+          value += current;
+          j += 1;
+        }
+      }
+      if (!closed) {
+        result += source.slice(i);
+        break;
+      }
+      result += encodeCoreString(value);
+      i = j + 1;
+      continue;
+    }
+    if (ch === '\\' && source[i + 1] === 'n') {
+      result += 'ToChar(13)';
+      i += 2;
+      continue;
+    }
+    result += ch;
+    i += 1;
+  }
+  return result;
+}
+
 function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, string>): FgStatement {
   const comment = statement.comment;
   const commentField = comment !== undefined ? { comment } : {};
@@ -27,7 +83,7 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
           .filter((name) => name.length > 0),
         type: statement.variableType,
         isArray: statement.isArray,
-        size: statement.arraySize,
+        size: toCoreExpression(statement.arraySize),
         ...commentField,
       };
       break;
@@ -35,7 +91,7 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
       result = {
         kind: 'assign',
         variable: statement.variableName.trim(),
-        expression: statement.expression,
+        expression: toCoreExpression(statement.expression),
         ...commentField,
       };
       break;
@@ -49,7 +105,7 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
     case 'output':
       result = {
         kind: 'output',
-        expression: statement.expression,
+        expression: toCoreExpression(statement.expression),
         newline: statement.newline,
         ...commentField,
       };
@@ -57,7 +113,7 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
     case 'if':
       result = {
         kind: 'if',
-        expression: statement.condition,
+        expression: toCoreExpression(statement.condition),
         then: toFgStatements(statement.thenBranch, blockIds),
         else: toFgStatements(statement.elseBranch, blockIds),
         ...commentField,
@@ -66,7 +122,7 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
     case 'while':
       result = {
         kind: 'while',
-        expression: statement.condition,
+        expression: toCoreExpression(statement.condition),
         body: toFgStatements(statement.body, blockIds),
         ...commentField,
       };
@@ -75,10 +131,10 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
       result = {
         kind: 'for',
         variable: statement.variableName.trim(),
-        start: statement.startValue,
-        end: statement.endValue,
+        start: toCoreExpression(statement.startValue),
+        end: toCoreExpression(statement.endValue),
         direction: statement.direction,
-        step: statement.stepValue,
+        step: toCoreExpression(statement.stepValue),
         body: toFgStatements(statement.body, blockIds),
         ...commentField,
       };
@@ -86,7 +142,7 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
     case 'do':
       result = {
         kind: 'do',
-        expression: statement.condition,
+        expression: toCoreExpression(statement.condition),
         body: toFgStatements(statement.body, blockIds),
         ...commentField,
       };
@@ -94,12 +150,8 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
     case 'call': {
       const functionName = statement.functionName.trim();
       const args = statement.arguments.trim();
-      const expression = functionName.includes('(')
-        ? functionName
-        : args.length > 0
-          ? `${functionName}(${args})`
-          : `${functionName}()`;
-      result = { kind: 'call', expression, ...commentField };
+      const expression = functionName.includes('(') ? functionName : `${functionName}(${args})`;
+      result = { kind: 'call', expression: toCoreExpression(expression), ...commentField };
       break;
     }
     case 'comment':
@@ -108,7 +160,7 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
     case 'forward':
       result = {
         kind: 'forward',
-        expression: statement.expression,
+        expression: toCoreExpression(statement.expression),
         pen: statement.pen,
         ...commentField,
       };
@@ -116,7 +168,7 @@ function toFgStatement(statement: Statement, blockIds: WeakMap<FgStatement, stri
     case 'turn':
       result = {
         kind: 'turn',
-        expression: statement.expression,
+        expression: toCoreExpression(statement.expression),
         rotate: statement.rotate,
         ...commentField,
       };

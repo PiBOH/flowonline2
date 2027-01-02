@@ -31,7 +31,9 @@ function runExample(
   return executeFlowProgram(program, { inputs, random });
 }
 
-describe('macOS Flowgorithm examples parity', () => {
+// The external macOS examples live in the gitignored .ignore/ folder and are
+// absent on CI, so these tests run only where the fixtures exist.
+describe.skipIf(Object.keys(macosExamples).length === 0)('macOS Flowgorithm examples parity', () => {
   it('loads and round-trips all 26 external examples', () => {
     const entries = Object.entries(macosExamples);
     expect(entries).toHaveLength(26);

@@ -69,6 +69,10 @@ describe('FlowContext core engine integration', () => {
     expect(flow.api().executionStatus).toBe('input_pause');
     expect(flow.api().consoleMessages.some((message) => message.type === 'error')).toBe(true);
 
+    act(() => flow.api().submitInput('+'));
+    expect(flow.api().executionStatus).toBe('input_pause');
+    expect(flow.api().consoleMessages.filter((message) => message.type === 'error')).toHaveLength(2);
+
     act(() => flow.api().submitInput('4'));
     const state = flow.api();
     expect(state.executionStatus).toBe('finished');
@@ -121,6 +125,133 @@ describe('FlowContext core engine integration', () => {
     act(() => flow.api().startRun());
     expect(flow.api().executionStatus).toBe('finished');
     expect(flow.api().consoleMessages.filter((message) => message.type === 'output').map((message) => message.text)).toEqual(['10']);
+    flow.unmount();
+  });
+
+  it('keeps newline expressions working after editing a loaded .fprg', () => {
+    const xml = `<?xml version="1.0"?>
+<flowgorithm fileversion="4.2">
+  <function name="Main" type="None" variable="">
+    <parameters/>
+    <body><output expression="&quot;a&quot; &amp; ToChar(13) &amp; &quot;b&quot;" newline="False"/></body>
+  </function>
+</flowgorithm>`;
+    const parsed = FprgParser.parse(xml);
+    expect(parsed.statements[0]).toMatchObject({ type: 'output', expression: '"a" & \\n & "b"' });
+    const flow = renderFlow();
+    act(() => flow.api().loadProgram(parsed.statements, parsed.title, parsed.author, parsed.program));
+    act(() => flow.api().updateBlock(parsed.statements[0].id, { newline: true }));
+    act(() => flow.api().startRun());
+    const state = flow.api();
+    expect(state.executionStatus).toBe('finished');
+    expect(state.consoleMessages.filter((message) => message.type === 'output').map((message) => message.text)).toEqual(['a\rb']);
+    flow.unmount();
+  });
+
+  it('clears the Main highlight while a called function runs', () => {
+    const xml = `<?xml version="1.0"?>
+<flowgorithm fileversion="4.2">
+  <function name="Main" type="None" variable="">
+    <parameters/>
+    <body>
+      <declare name="x" type="Integer" array="False" size=""/>
+      <call expression="Greet()"/>
+      <output expression="&quot;after&quot;"/>
+    </body>
+  </function>
+  <function name="Greet" type="None" variable="">
+    <parameters/>
+    <body><output expression="&quot;inside&quot;"/></body>
+  </function>
+</flowgorithm>`;
+    const parsed = FprgParser.parse(xml);
+    const flow = renderFlow();
+    act(() => flow.api().loadProgram(parsed.statements, parsed.title, parsed.author, parsed.program));
+
+    act(() => flow.api().stepRun());
+    expect(flow.api().currentBlockId).toBe(parsed.statements[0].id);
+
+    act(() => flow.api().stepRun());
+    expect(flow.api().currentBlockId).toBeNull();
+    expect(flow.api().consoleMessages.filter((message) => message.type === 'output').map((message) => message.text)).toEqual(['inside']);
+
+    act(() => flow.api().stepRun());
+    expect(flow.api().currentBlockId).toBe(parsed.statements[1].id);
+
+    act(() => flow.api().stepRun());
+    expect(flow.api().currentBlockId).toBe(parsed.statements[2].id);
+    flow.unmount();
+  });
+
+  it('starts a newly loaded program with a fresh virtual file store', () => {
+    const writer = FprgParser.parse(`<?xml version="1.0"?>
+<flowgorithm fileversion="4.2">
+  <function name="Main" type="None" variable="">
+    <parameters/>
+    <body>
+      <open expression="&quot;a.txt&quot;" mode="write"/>
+      <write expression="&quot;stale&quot;"/>
+      <close mode="write"/>
+    </body>
+  </function>
+</flowgorithm>`);
+    const reader = FprgParser.parse(`<?xml version="1.0"?>
+<flowgorithm fileversion="4.2">
+  <function name="Main" type="None" variable="">
+    <parameters/>
+    <body>
+      <declare name="s" type="String" array="False" size=""/>
+      <open expression="&quot;a.txt&quot;" mode="read"/>
+      <read variable="s"/>
+      <close mode="read"/>
+      <output expression="s"/>
+    </body>
+  </function>
+</flowgorithm>`);
+    const flow = renderFlow();
+    act(() => flow.api().loadProgram(writer.statements, 'Writer', 'Tester', writer.program));
+    act(() => flow.api().startRun());
+    expect(flow.api().executionStatus).toBe('finished');
+
+    act(() => flow.api().loadProgram(reader.statements, 'Reader', 'Tester', reader.program));
+    act(() => flow.api().startRun());
+    const state = flow.api();
+    expect(state.executionStatus).toBe('error');
+    expect(
+      state.consoleMessages.some(
+        (message) => message.type === 'error' && message.text.includes('File not found: a.txt')
+      )
+    ).toBe(true);
+    flow.unmount();
+  });
+
+  it('reports a loaded .fprg session construction error without throwing', () => {
+    const xml = `<?xml version="1.0"?>
+<flowgorithm fileversion="4.2">
+  <function name="Main" type="None" variable="">
+    <parameters/>
+    <body><call expression="Greet()"/></body>
+  </function>
+  <function name="Greet" type="None" variable="">
+    <parameters/>
+    <body/>
+  </function>
+  <function name="Greet" type="None" variable="">
+    <parameters/>
+    <body/>
+  </function>
+</flowgorithm>`;
+    const parsed = FprgParser.parse(xml);
+    const flow = renderFlow();
+    act(() => flow.api().loadProgram(parsed.statements, parsed.title, parsed.author, parsed.program));
+    act(() => flow.api().startRun());
+    const state = flow.api();
+    expect(state.executionStatus).toBe('error');
+    expect(
+      state.consoleMessages.some(
+        (message) => message.type === 'error' && message.text.includes('Function already defined: Greet')
+      )
+    ).toBe(true);
     flow.unmount();
   });
 });

@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning.](https://semver.org/spec/v2.0.
 
 ---
 
+## [2.7.42-beta] - 2027-01-02
+
+**Milestone 98 — PR Test & Auto-Merge Workflow**
+
+### ✨ Added
+
+- [WEB] **PR test and auto-merge workflow (`.github/workflows/pr-test-merge.yml`):** runs `npm install`, `npx tsc --noEmit`, `npm run build` and `npm test` on every pull request, on `/testpr` PR comments and on manual dispatch with a PR number; the read-only check job uploads check logs, and the separate report job comments the result, adds or removes the `approved` label and squash-merges passing PRs.
+
+### 🔧 Changed
+
+- [WEB] **PR workflow fixes (`.github/workflows/pr-test-merge.yml`):** a comment containing `@testpr` now triggers the workflow like `/testpr`; the `test` job fails when any check fails while the `report` job still posts the failure comment; the failure-comment step no longer fails the report job.
+- [WEB] **Empty start (`src/context/FlowContext.tsx`):** opening the app always creates an empty program; the flowchart is no longer restored from localStorage on startup.
+- [WEB] **`AGENTS.md`:** documented the PR Test & Auto-Merge workflow and the empty start, and synced version metadata to `2.7.42-beta`.
+- [WEB] Version bumped to `2.7.42-beta`.
+
+### 🐛 Fixed
+
+- [WEB] **CI parity tests (`src/flowgorithm/examples-parity.test.ts`):** the macOS example tests skip when the gitignored `.ignore/flowgorithm/examples-macos` fixtures are absent, so the Code Review & Test workflow passes on CI.
+
+## [2.7.41-beta] - 2026-12-28
+
+**Milestone 97 — Core Engine Integration Review Fixes**
+
+### 🔧 Changed
+
+- [WEB] **UI-to-core expression bridge (`src/flowgorithm/bridge.ts`):** translates the editor's unquoted `\n` newline token to `ToChar(13)` and decodes legacy string escapes before core execution, so editing a loaded `.fprg` with `ToChar(13)` keeps running; simplified call expression building.
+- [WEB] **FlowContext session handling (`src/context/FlowContext.tsx`):** clears the Main block highlight when the core yields a statement outside the editor tree, resets the in-memory file store on new/cleared programs, reports `FlowSession` construction errors as execution errors, ignores duplicate Run requests while running, and reuses stored session source without the extra program field.
+- [WEB] **Dead legacy VM code removed:** deleted the unused `src/utils/parser.ts` and `src/utils/parser.test.ts` (the core engine now owns expression parsing) and the orphaned `OpCode`/`Instruction` types from `src/types/flow.ts`.
+- [WEB] **`AGENTS.md`:** documented the review fixes, updated the extension guide for the core engine bridge, and synced version metadata to `2.7.41-beta`.
+- [WEB] Version bumped to `2.7.41-beta`.
+
+### 🐛 Fixed
+
+- [WEB] **Review regressions:** newline expressions in edited `.fprg` programs no longer fail with a core `SyntaxError`; function/file statements no longer leave a stale Main highlight; virtual files from a previous program no longer leak into a newly loaded program; invalid numeric inputs such as `+` or `.` are rejected instead of converted to `0`.
+- [WEB] **Tests:** added regression coverage in `src/context/FlowContext.test.ts`, `src/flowgorithm/session.test.ts` and `src/flowgorithm/engine.test.ts` (100 tests across the 8 core/UI test files pass).
+
 ## [2.7.40-beta] - 2026-12-28
 
 **Milestone 96 — Core Engine Integration in UI Execution**

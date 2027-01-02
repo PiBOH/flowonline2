@@ -92,6 +92,7 @@ export function canConvertRealText(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed === '') return false;
   let dots = 0;
+  let digits = 0;
   let middleSigns = 0;
   let invalid = 0;
   for (let i = 0; i < trimmed.length; i += 1) {
@@ -100,11 +101,13 @@ export function canConvertRealText(text: string): boolean {
       dots += 1;
     } else if (ch === '+' || ch === '-') {
       if (i !== 0) middleSigns += 1;
-    } else if (!/[0-9]/.test(ch)) {
+    } else if (/[0-9]/.test(ch)) {
+      digits += 1;
+    } else {
       invalid += 1;
     }
   }
-  return dots <= 1 && middleSigns === 0 && invalid === 0;
+  return digits > 0 && dots <= 1 && middleSigns === 0 && invalid === 0;
 }
 
 export function convertRealText(text: string): number {

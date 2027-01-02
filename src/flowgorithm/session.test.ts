@@ -147,4 +147,22 @@ describe('UI to core bridge', () => {
     expect(outputs).toEqual(['5']);
     expect(event.result.turtle.segments).toHaveLength(1);
   });
+
+  it('converts UI newline and string escape syntax to core expressions', () => {
+    const statements: Statement[] = [
+      { id: 'o1', type: 'output', expression: '"a" & \\n & "b"', newline: true },
+      { id: 'o2', type: 'output', expression: '"x\\ny \\"z\\""', newline: false },
+    ];
+    const source = buildProgramFromStatements(statements);
+    const session = new FlowSession(source.program);
+    let event = session.step();
+    const outputs: string[] = [];
+    while (event.type !== 'finished') {
+      outputs.push(...event.outputs);
+      event = session.step();
+    }
+    outputs.push(...event.outputs);
+    expect(outputs).toEqual(['a\rb', 'x\ny "z"']);
+    expect(event.result.output).toBe('a\rb\nx\ny "z"');
+  });
 });

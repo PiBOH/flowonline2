@@ -28,36 +28,10 @@ interface SavedProgram {
   version: number;
 }
 
-const isValidStatement = (value: unknown): value is Statement => {
-  if (value === null || typeof value !== 'object') return false;
-  const stmt = value as Partial<Statement>;
-  return typeof stmt.id === 'string' && typeof stmt.type === 'string';
-};
-
 interface LoadedProgramSource {
-  program: FgProgram;
   statements: Statement[];
   source: ProgramExecutionSource;
 }
-
-const loadSavedProgram = (): SavedProgram | null => {
-  try {
-    if (typeof window === 'undefined') return null;
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as SavedProgram;
-    if (!Array.isArray(parsed.statements) || !parsed.statements.every(isValidStatement)) {
-      // Corrupted data: clear it so the app doesn't crash
-      window.localStorage.removeItem(STORAGE_KEY);
-      return null;
-    }
-    if (typeof parsed.programTitle !== 'string') parsed.programTitle = 'Untitled Program';
-    if (typeof parsed.programAuthor !== 'string') parsed.programAuthor = '';
-    return parsed;
-  } catch {
-    return null;
-  }
-};
 
 export type ColorSchemeType = 'classic' | 'pastel' | 'vibrant' | 'retro' | 'twilight' | 'black_white';
 
@@ -274,11 +248,10 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Master diagram states (loaded once from localStorage to avoid race conditions and extra renders)
-  const [savedData] = useState(() => loadSavedProgram());
-  const [statements, setStatements] = useState<Statement[]>(() => savedData?.statements ?? []);
-  const [programTitle, setProgramTitleState] = useState(() => savedData?.programTitle ?? 'Untitled Program');
-  const [programAuthor, setProgramAuthorState] = useState(() => savedData?.programAuthor || detectAuthor());
+  // Master diagram states: every app start opens an empty program.
+  const [statements, setStatements] = useState<Statement[]>([]);
+  const [programTitle, setProgramTitleState] = useState('Untitled Program');
+  const [programAuthor, setProgramAuthorState] = useState(() => detectAuthor());
 
   // Win32 MDI Layout split state
   const [layout, setLayout] = useState<AppLayout>(() =>
@@ -446,6 +419,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setProgramAuthorState('');
     setSelectedBlockIds([]);
     stopRun();
+    filesRef.current = {};
     resetTurtle();
   };
 
@@ -453,10 +427,11 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loadProgram = (newStatements: Statement[], title: string, author: string, program?: FgProgram) => {
     pushHistory(newStatements, title, author);
     loadedProgramRef.current = program
-      ? { program, statements: newStatements, source: mapMainStatements(program, newStatements) }
+      ? { statements: newStatements, source: mapMainStatements(program, newStatements) }
       : null;
     setSelectedBlockIds([]);
     stopRun();
+    filesRef.current = {};
     resetTurtle();
   };
 
@@ -538,6 +513,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setRedoStack([]);
       setSelectedBlockIds([]);
       stopRun();
+      filesRef.current = {};
     }
   };
 
@@ -841,18 +817,9 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const applySessionEvent = (event: FlowSessionEvent) => {
     syncSessionState(event);
-    if (event.type === 'statement') {
-      const blockId = blockMapRef.current?.get(event.statement);
-      if (blockId !== undefined) {
-        setCurrentBlockId(blockId);
-      }
-      return;
-    }
-    if (event.type === 'input') {
-      const blockId = blockMapRef.current?.get(event.statement);
-      if (blockId !== undefined) {
-        setCurrentBlockId(blockId);
-      }
+    if (event.type === 'statement' || event.type === 'input') {
+      setCurrentBlockId(blockMapRef.current?.get(event.statement) ?? null);
+      if (event.type === 'statement') return;
       inputRequestRef.current = event.request;
       updateExecutionStatus('input_pause');
       addConsoleMessage('system', `Please enter a value for ${event.request.variable}:`);
@@ -868,11 +835,11 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     sessionRef.current = null;
   };
 
-  const handleSessionError = (session: FlowSession, error: unknown) => {
+  const handleExecutionError = (error: unknown, files: Record<string, string>) => {
     stopTimer();
     sessionRef.current = null;
     inputRequestRef.current = null;
-    filesRef.current = session.filesSnapshot();
+    filesRef.current = files;
     const message = error instanceof Error ? error.message : String(error);
     const isStepLimit = error instanceof FgRuntimeError && error.code === 'StepLimitExceeded';
     updateExecutionStatus('error');
@@ -890,7 +857,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
       applySessionEvent(event);
       return event.type !== 'finished' && event.type !== 'input';
     } catch (error: unknown) {
-      handleSessionError(session, error);
+      handleExecutionError(error, session.filesSnapshot());
       return false;
     }
   };
@@ -900,10 +867,10 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (loaded !== null && loaded.statements === statements) {
       return loaded.source;
     }
-    return buildProgramFromStatements(statements, loaded?.program ?? null);
+    return buildProgramFromStatements(statements, loaded?.source.program ?? null);
   };
 
-  const beginSession = (status: 'running' | 'paused', startMessage: string) => {
+  const beginSession = (status: 'running' | 'paused', startMessage: string): boolean => {
     stopTimer();
     const source = resolveExecutionSource();
     blockMapRef.current = source.blockIds;
@@ -912,12 +879,20 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setConsoleMessages([]);
     setCurrentBlockId(null);
     resetTurtle();
-    sessionRef.current = new FlowSession(source.program, {
-      files: { ...filesRef.current },
-      turtleRunId: turtleRef.current.runId
-    });
+    let session: FlowSession;
+    try {
+      session = new FlowSession(source.program, {
+        files: { ...filesRef.current },
+        turtleRunId: turtleRef.current.runId
+      });
+    } catch (error: unknown) {
+      handleExecutionError(error, filesRef.current);
+      return false;
+    }
+    sessionRef.current = session;
     addConsoleMessage('system', startMessage);
     updateExecutionStatus(status);
+    return true;
   };
 
   const runSessionFullSpeed = () => {
@@ -944,9 +919,9 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const status = executionStatusRef.current;
-    if (status === 'input_pause') return;
+    if (status === 'running' || status === 'input_pause') return;
     if (status === 'idle' || status === 'stopped' || status === 'finished' || status === 'error') {
-      beginSession('running', '--- Starting Diagram Execution ---');
+      if (!beginSession('running', '--- Starting Diagram Execution ---')) return;
     } else {
       updateExecutionStatus('running');
     }
@@ -972,7 +947,7 @@ export const FlowProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (status === 'input_pause') return;
 
     if (status === 'idle' || status === 'stopped' || status === 'finished' || status === 'error') {
-      beginSession('paused', '--- Starting Step-by-Step Execution ---');
+      if (!beginSession('paused', '--- Starting Step-by-Step Execution ---')) return;
     }
 
     advanceSession();
