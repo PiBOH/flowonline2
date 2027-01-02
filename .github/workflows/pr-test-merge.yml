@@ -1,0 +1,356 @@
+name: PR Test & Auto-Merge
+
+# Runs the project checks on a pull request and acts on the result:
+# success  -> adds the `approved` label, squash-merges the PR and comments;
+# failure  -> removes `approved` and comments the failed logs with fix steps.
+#
+# Triggers:
+# - pull_request: opened, synchronize, reopened, ready_for_review (every PR)
+# - issue_comment: a comment containing `/testpr` on a pull request
+# - workflow_dispatch: manual run with a PR number
+#
+# The check job runs PR code with read-only permissions. The report job has
+# write permissions and never checks out PR code.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Pull request number to test'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-test-${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr_number }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Run checks
+    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && contains(github.event.comment.body, '/testpr'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Resolve pull request
+        id: pr
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_FROM_EVENT: ${{ github.event.pull_request.number }}
+          PR_FROM_COMMENT: ${{ github.event.issue.number }}
+          PR_FROM_INPUT: ${{ github.event.inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          case "$EVENT_NAME" in
+            pull_request) PR="$PR_FROM_EVENT" ;;
+            issue_comment) PR="$PR_FROM_COMMENT" ;;
+            workflow_dispatch) PR="$PR_FROM_INPUT" ;;
+            *) PR="" ;;
+          esac
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid pull request number: '$PR'"
+            exit 1
+          fi
+          echo "number=$PR" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pull request head
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ steps.pr.outputs.number }}/head
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Prepare log directory
+        run: mkdir -p .pr-test-logs
+
+      - name: Install dependencies
+        id: install
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          npm install --no-audit --no-fund 2>&1 | tee .pr-test-logs/install.log
+
+      - name: TypeScript check
+        id: typecheck
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee .pr-test-logs/typecheck.log
+
+      - name: Production build
+        id: build
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee .pr-test-logs/build.log
+
+      - name: Unit tests
+        id: test
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee .pr-test-logs/test.log
+
+      - name: Record check results
+        if: always()
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          TYPECHECK_OUTCOME: ${{ steps.typecheck.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+        run: |
+          mkdir -p .pr-test-logs
+          printf 'install=%s\ntypecheck=%s\nbuild=%s\ntest=%s\n' \
+            "${INSTALL_OUTCOME:-unknown}" "${TYPECHECK_OUTCOME:-unknown}" \
+            "${BUILD_OUTCOME:-unknown}" "${TEST_OUTCOME:-unknown}" \
+            > .pr-test-logs/status.txt
+          cat .pr-test-logs/status.txt
+
+      - name: Upload check logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-test-logs
+          path: .pr-test-logs
+          retention-days: 7
+
+  report:
+    name: Comment, label and merge
+    needs: test
+    # Fork PRs opened via pull_request get a read-only token, so the report
+    # job is skipped there; comment `/testpr` on the PR to comment and merge.
+    if: always() && needs.test.result != 'cancelled' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Download check logs
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-test-logs
+          path: .pr-test-logs
+
+      - name: Resolve pull request metadata
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_FROM_EVENT: ${{ github.event.pull_request.number }}
+          PR_FROM_COMMENT: ${{ github.event.issue.number }}
+          PR_FROM_INPUT: ${{ github.event.inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          case "$EVENT_NAME" in
+            pull_request) PR="$PR_FROM_EVENT" ;;
+            issue_comment) PR="$PR_FROM_COMMENT" ;;
+            workflow_dispatch) PR="$PR_FROM_INPUT" ;;
+            *) PR="" ;;
+          esac
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid pull request number: '$PR'"
+            exit 1
+          fi
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+            --json number,state,isDraft,isCrossRepository,headRefOid,url,mergeable,mergeStateStatus > pr.json
+          echo "number=$(jq -r .number pr.json)" >> "$GITHUB_OUTPUT"
+          echo "state=$(jq -r .state pr.json)" >> "$GITHUB_OUTPUT"
+          echo "draft=$(jq -r .isDraft pr.json)" >> "$GITHUB_OUTPUT"
+          echo "cross=$(jq -r .isCrossRepository pr.json)" >> "$GITHUB_OUTPUT"
+          echo "head=$(jq -r .headRefOid pr.json)" >> "$GITHUB_OUTPUT"
+          echo "url=$(jq -r .url pr.json)" >> "$GITHUB_OUTPUT"
+          echo "mergeable=$(jq -r .mergeable pr.json)" >> "$GITHUB_OUTPUT"
+          echo "merge_state=$(jq -r .mergeStateStatus pr.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Evaluate check results
+        id: result
+        env:
+          PR_URL: ${{ steps.pr.outputs.url }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+          TEST_JOB_RESULT: ${{ needs.test.result }}
+        run: |
+          set -euo pipefail
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          INSTALL="unknown"
+          TYPECHECK="unknown"
+          BUILD="unknown"
+          TEST="unknown"
+          if [ -f .pr-test-logs/status.txt ]; then
+            while IFS='=' read -r key value; do
+              case "$key" in
+                install) INSTALL="$value" ;;
+                typecheck) TYPECHECK="$value" ;;
+                build) BUILD="$value" ;;
+                test) TEST="$value" ;;
+              esac
+            done < .pr-test-logs/status.txt
+          fi
+
+          PASSED=true
+          if [ "$TEST_JOB_RESULT" != "success" ]; then PASSED=false; fi
+          for state in "$INSTALL" "$TYPECHECK" "$BUILD" "$TEST"; do
+            if [ "$state" != "success" ]; then PASSED=false; fi
+          done
+          echo "passed=$PASSED" >> "$GITHUB_OUTPUT"
+          if [ "$PASSED" = "true" ]; then
+            exit 0
+          fi
+
+          mark() {
+            if [ "$1" = "success" ]; then
+              printf '✅ passed'
+            else
+              printf '❌ %s' "$1"
+            fi
+          }
+
+          write_section() {
+            local name="$1" title="$2" hint="$3"
+            local log=".pr-test-logs/$name.log"
+            printf '\n### %s\n\n' "$title" >> comment.md
+            if [ -s "$log" ]; then
+              printf 'Last lines of `%s.log`:\n\n~~~text\n' "$name" >> comment.md
+              tail -n 60 "$log" | tr -d '\r' | cut -c1-300 >> comment.md
+              printf '\n~~~\n\n' >> comment.md
+            else
+              printf 'No log was captured for this check. Open the [workflow run](%s) for the full output.\n\n' "$RUN_URL" >> comment.md
+            fi
+            printf '**How to fix:** %s\n' "$hint" >> comment.md
+          }
+
+          printf '## ❌ PR checks failed\n\n' > comment.md
+          printf 'The automated checks for this pull request did not pass, so the PR was **not approved and not merged**.\n\n' >> comment.md
+          printf '| Check | Command | Result |\n| --- | --- | --- |\n' >> comment.md
+          printf '| Dependencies | `npm install` | %s |\n' "$(mark "$INSTALL")" >> comment.md
+          printf '| TypeScript | `npx tsc --noEmit` | %s |\n' "$(mark "$TYPECHECK")" >> comment.md
+          printf '| Production build | `npm run build` | %s |\n' "$(mark "$BUILD")" >> comment.md
+          printf '| Unit tests | `npm test` | %s |\n' "$(mark "$TEST")" >> comment.md
+          printf '\n- **Commit tested:** `%s`\n- **Pull request:** %s\n- **Workflow run:** [view logs](%s)\n' "$HEAD_SHA" "$PR_URL" "$RUN_URL" >> comment.md
+
+          if [ "$TEST_JOB_RESULT" != "success" ]; then
+            printf '\n### Check job result\n\nThe `test` job ended with status `%s`. Open the [workflow run](%s) for details.\n' "$TEST_JOB_RESULT" "$RUN_URL" >> comment.md
+          fi
+
+          [ "$INSTALL" = "success" ] || write_section install \
+            'Dependencies failed to install' \
+            'Run `npm install` locally. Check `package.json` and `package-lock.json` for invalid versions, then fix the reported error.'
+          [ "$TYPECHECK" = "success" ] || write_section typecheck \
+            'TypeScript check failed' \
+            'Run `npx tsc --noEmit` locally. Fix every reported `error TSxxxx` at the file and line shown.'
+          [ "$BUILD" = "success" ] || write_section build \
+            'Production build failed' \
+            'Run `npm run build` locally. Fix the first reported error; later errors are usually consequences of it.'
+          [ "$TEST" = "success" ] || write_section test \
+            'Unit tests failed' \
+            'Run `npm test` locally. Fix the failing test or the code it covers; the excerpt shows the failing test names and assertion messages.'
+
+          printf '\n---\n\nFix the failed checks, then push a new commit. The checks run again automatically, or comment `/testpr` to rerun them.\n' >> comment.md
+
+      - name: Comment failure and remove approval label
+        if: steps.result.outputs.passed != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label approved >/dev/null 2>&1 || true
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
+          echo "::error::PR checks failed; see the comment on the pull request."
+          exit 1
+
+      - name: Merge pull request and comment approval
+        if: steps.result.outputs.passed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.pr.outputs.number }}
+          PR_STATE: ${{ steps.pr.outputs.state }}
+          PR_DRAFT: ${{ steps.pr.outputs.draft }}
+          PR_CROSS: ${{ steps.pr.outputs.cross }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+        run: |
+          set -euo pipefail
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          write_summary() {
+            printf '| Check | Command | Result |\n| --- | --- | --- |\n'
+            printf '| Dependencies | `npm install` | ✅ passed |\n'
+            printf '| TypeScript | `npx tsc --noEmit` | ✅ passed |\n'
+            printf '| Production build | `npm run build` | ✅ passed |\n'
+            printf '| Unit tests | `npm test` | ✅ passed |\n'
+          }
+
+          if [ "$PR_STATE" != "OPEN" ]; then
+            {
+              printf '## ✅ PR checks passed\n\n'
+              write_summary
+              printf '\nThe PR is `%s`, so it was not merged automatically.\n' "$PR_STATE"
+            } > comment.md
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
+            exit 0
+          fi
+
+          if [ "$PR_DRAFT" = "true" ]; then
+            {
+              printf '## ✅ PR checks passed\n\n'
+              write_summary
+              printf '\nThis PR is a draft, so it was not merged automatically. Mark it ready for review to run the checks and merge again.\n'
+            } > comment.md
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
+            exit 0
+          fi
+
+          merge_args=(--squash)
+          if [ "$PR_CROSS" = "false" ]; then
+            merge_args+=(--delete-branch)
+          fi
+
+          if ! gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" "${merge_args[@]}" > merge.log 2>&1; then
+            {
+              printf '## ⚠️ PR checks passed, but the merge failed\n\n'
+              printf 'All automated checks passed, but GitHub rejected the automatic merge.\n\n'
+              write_summary
+              printf '\nMerge command output:\n\n~~~text\n'
+              head -n 40 merge.log | tr -d '\r'
+              printf '\n~~~\n\n'
+              printf '**How to fix:**\n\n'
+              printf '1. If the PR has conflicts with `main`, update the branch: `git fetch origin`, merge or rebase `origin/main`, resolve the conflicts, commit and push.\n'
+              printf '2. If `main` requires reviews or specific status checks, ask a maintainer to merge manually.\n'
+              printf '3. Push a fix or comment `/testpr` to run the workflow again.\n'
+              printf '\n- **Commit tested:** `%s`\n- **Workflow run:** [view logs](%s)\n' "$HEAD_SHA" "$RUN_URL"
+            } > comment.md
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
+            gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label approved >/dev/null 2>&1 || true
+            exit 1
+          fi
+
+          gh label create approved --repo "$GITHUB_REPOSITORY" --color 0E8A16 --description "PR passed the automated checks" --force >/dev/null 2>&1 || true
+          gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label approved >/dev/null
+
+          {
+            printf '## ✅ PR approved and merged\n\n'
+            printf 'All automated checks passed. This PR was approved by the PR Test workflow and merged with a squash commit.\n\n'
+            write_summary
+            printf '\n- **Commit tested:** `%s`\n' "$HEAD_SHA"
+            printf -- '- **Label:** `approved`\n'
+            printf -- '- **Workflow run:** [PR Test & Auto-Merge](%s)\n' "$RUN_URL"
+            printf '\n> Triggered by @%s.\n' "$GITHUB_ACTOR"
+          } > comment.md
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
